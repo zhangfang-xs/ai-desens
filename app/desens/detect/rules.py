@@ -1,0 +1,114 @@
+"""規則層：證件號、手機、座機、卡號/賬號、統一社會信用代碼、郵箱、地址、（可選）日期。"""
+from __future__ import annotations
+
+import re
+
+from ..types import Hit
+
+_NB = r"(?<![0-9A-Za-z])(?<!\d\.)"   # 左邊不是數字字母，也不是小數點後面（0.4609929078… 不是卡號）
+_NA = r"(?![0-9A-Za-z])(?!\.\d)"    # 右邊不是數字字母，也不是小數的整數部分
+
+_ID_W = (7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2)
+_USCC_A = "0123456789ABCDEFGHJKLMNPQRTUWXY"
+_USCC_W = (1, 3, 9, 27, 19, 26, 16, 17, 20, 29, 25, 13, 8, 24, 10, 30, 28)
+
+
+def _date_ok(y: int, m: int, d: int) -> bool:
+    return 1 <= m <= 12 and 1 <= d <= 31 and 1900 <= y <= 2100
+
+
+def idcard_ok(s: str) -> bool:
+    s = s.upper()
+    if len(s) == 18 and s[:17].isdigit():
+        if not _date_ok(int(s[6:10]), int(s[10:12]), int(s[12:14])):
+            return False
+        return "10X98765432"[sum(int(c) * w for c, w in zip(s[:17], _ID_W)) % 11] == s[17]
+    if len(s) == 15 and s.isdigit():
+        return _date_ok(1900 + int(s[6:8]), int(s[8:10]), int(s[10:12]))
+    return False
+
+
+def luhn_ok(s: str) -> bool:
+    if not s.isdigit():
+        return False
+    total = 0
+    for i, c in enumerate(reversed(s)):
+        d = int(c)
+        if i % 2 == 1:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return total % 10 == 0
+
+
+def uscc_ok(s: str) -> bool:
+    if len(s) != 18 or any(c not in _USCC_A for c in s):
+        return False
+    return _USCC_A[(31 - sum(_USCC_A.index(c) * w for c, w in zip(s[:17], _USCC_W)) % 31) % 31] == s[17]
+
+
+_ID_RE = re.compile(_NB + r"(?:\d{17}[\dXx]|\d{15})" + _NA)
+_USCC_RE = re.compile(_NB + r"[0-9A-HJ-NP-RTUWXY]{2}\d{6}[0-9A-HJ-NP-RTUWXY]{10}" + _NA)
+_NUM_RE = re.compile(_NB + r"(?:\d{4}(?:[ -]\d{4}){2,4}(?:[ -]\d{1,4})?|\d{12,22})" + _NA)
+_MOBILE_RE = re.compile(r"(?<![0-9A-Za-z+])(?:\+?86[\s-]?)?1[3-9]\d(?:[\s-]?\d{4}){2}" + _NA)
+_PHONE_RE = re.compile(_NB + r"(?:\(0\d{2,3}\)\s*|（0\d{2,3}）\s*|0\d{2,3}[-\s])\d{3,4}[-\s]?\d{4}"
+                       r"(?:\s*(?:转|轉|ext\.?|分机|分機|-)\s*\d{1,6})?" + _NA)
+_EMAIL_RE = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])")
+_DATE_RE = re.compile(_NB + r"(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}[-/.]\d{1,2}[-/.]\d{1,2})" + _NA)
+
+_ACCT_CTX = ("账号", "帐号", "賬號", "帳號", "账户", "帐户", "賬戶", "帳戶", "开户", "開戶", "卡号", "卡號",
+             "acct", "account", "a/c")
+
+_ADDR_SUFFIX = r"(?:自治区|自治區|特别行政区|街道|号院|號院|号楼|號樓|大道|单元|單元|省|市|区|區|县|縣|旗|镇|鎮|乡|鄉|路|街|道|巷|弄|里|村|号|號|栋|棟|幢|座|楼|樓|层|層|室)"
+_ADDR_RE = re.compile(r"(?:[一-龥A-Za-z0-9]{1,12}?" + _ADDR_SUFFIX + r"){2,}")
+_ADDR_END = re.compile(r"(?:号院|號院|号楼|號樓|单元|單元|号|號|室|楼|樓|栋|棟|幢|层|層|弄)$")
+
+_PRIORITY = ["idcard", "uscc", "email", "account", "mobile", "phone", "date", "address"]
+
+
+def _hits_for(cat: str, text: str) -> list[Hit]:
+    out: list[Hit] = []
+    if cat == "idcard":
+        for m in _ID_RE.finditer(text):
+            if idcard_ok(m.group()):
+                out.append(Hit(m.start(), m.end(), cat, m.group(), "rule", True))
+    elif cat == "uscc":
+        for m in _USCC_RE.finditer(text):
+            if uscc_ok(m.group()):
+                out.append(Hit(m.start(), m.end(), cat, m.group(), "rule", True))
+    elif cat == "account":
+        for m in _NUM_RE.finditer(text):
+            digits = re.sub(r"[ -]", "", m.group())
+            ctx = text[max(0, m.start() - 8):m.start()].lower()
+            if (16 <= len(digits) <= 19 and luhn_ok(digits)) or \
+               (12 <= len(digits) <= 22 and any(k in ctx for k in _ACCT_CTX)):
+                out.append(Hit(m.start(), m.end(), cat, m.group(), "rule", True))
+    elif cat == "mobile":
+        out = [Hit(m.start(), m.end(), cat, m.group(), "rule", True) for m in _MOBILE_RE.finditer(text)]
+    elif cat == "phone":
+        out = [Hit(m.start(), m.end(), cat, m.group(), "rule", True) for m in _PHONE_RE.finditer(text)]
+    elif cat == "email":
+        out = [Hit(m.start(), m.end(), cat, m.group(), "rule", True) for m in _EMAIL_RE.finditer(text)]
+    elif cat == "date":
+        out = [Hit(m.start(), m.end(), cat, m.group(), "rule", True) for m in _DATE_RE.finditer(text)]
+    elif cat == "address":
+        for m in _ADDR_RE.finditer(text):
+            s = m.group()
+            # 收縮到以門牌類後綴結尾，而且要帶數字，才算「詳細地址」
+            while s and not _ADDR_END.search(s):
+                s = s[:-1]
+            if len(s) >= 6 and re.search(r"\d", s):
+                out.append(Hit(m.start(), m.start() + len(s), cat, s, "rule", False))
+    return out
+
+
+def find(text: str, enabled: set[str]) -> list[Hit]:
+    from . import Intervals
+    iv = Intervals()
+    taken: list[Hit] = []
+    for cat in _PRIORITY:
+        if cat not in enabled:
+            continue
+        taken += [h for h in _hits_for(cat, text) if iv.add(h.start, h.end)]
+    return sorted(taken, key=lambda h: h.start)

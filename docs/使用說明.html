@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>AI 脫敏助手 使用說明</title>
+<style>
+  body { font-family: "Microsoft YaHei", "Microsoft JhengHei", sans-serif; color: #1d2330; line-height: 1.75;
+    max-width: 820px; margin: 0 auto; padding: 32px 28px; font-size: 15px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 32px 0 10px; padding-bottom: 6px; border-bottom: 2px solid #e3e6eb; }
+  h3 { font-size: 16px; margin: 20px 0 6px; }
+  .sub { color: #667085; margin: 0 0 24px; }
+  .box { border-radius: 8px; padding: 12px 16px; margin: 14px 0; }
+  .warn { background: #fff6d6; border: 1px solid #f0c94a; }
+  .info { background: #eef2f8; border: 1px solid #d5dce8; }
+  code { font-family: Consolas, monospace; background: #eef2f8; padding: 1px 6px; border-radius: 4px; }
+  img { max-width: 100%; border: 1px solid #e3e6eb; border-radius: 6px; margin: 8px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border-bottom: 1px solid #e3e6eb; padding: 6px 8px; text-align: left; vertical-align: top; }
+  li { margin: 3px 0; }
+  @media print { h2 { break-after: avoid; } img { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<h1>AI 脫敏助手 使用說明</h1>
+<p class="sub">版本 1.0　·　把文件交給 AI 之前，先在自己電腦上把人名、公司名、電話、證件號、賬號換成代號；AI 做完，再換回來。</p>
+
+<div class="box info">
+<strong>一句話說明：</strong>右鍵「脫敏給 AI」→ 把生成的副本拖給智能體 → AI 改好的文件右鍵「還原」。原文件從頭到尾不動，全程不聯網。
+</div>
+
+<h2>一、安裝（第一次用）</h2>
+<ol>
+  <li>把收到的 <code>AI脫敏助手-版本號.zip</code>（比如 <code>AI脫敏助手-1.0.2.zip</code>） 解壓到一個固定的位置，比如 <code>D:\工具\AI脫敏助手</code>。<br>
+      <span style="color:#667085">以後不要再挪這個文件夾；挪了的話，重新雙擊一次「安裝.cmd」。</span></li>
+  <li>雙擊文件夾裡的 <strong>安裝.cmd</strong>。不需要管理員權限，幾秒鐘就好。</li>
+  <li>裝好以後：
+    <ul>
+      <li>文件和文件夾的右鍵菜單裡多了「脫敏給 AI」和「還原（AI 脫敏助手）」；</li>
+      <li>桌面上多了三個圖標：「脫敏給 AI」「還原（AI 脫敏助手）」「AI 脫敏助手」；</li>
+      <li>右鍵「發送到」裡也有前兩個。</li>
+    </ul></li>
+</ol>
+<div class="box warn"><strong>Windows 11 用戶注意：</strong>右鍵菜單要先點最下面的「顯示更多選項」（或按 Shift+F10）才看得到。嫌麻煩就直接把文件拖到桌面圖標上，效果一樣。</div>
+
+<h2>二、日常使用</h2>
+<h3>1. 脫敏：交給 AI 之前</h3>
+<ol>
+  <li>在一個或多個文件（也可以是整個文件夾）上右鍵 →「顯示更多選項」→「脫敏給 AI」；<br>或者把文件拖到桌面上的「脫敏給 AI」圖標上。</li>
+  <li>工具會在「脫敏工作區」裡新建一個批次文件夾（如 <code>2026-12-04_01</code>），放進脫敏副本，並自動打開兩樣東西：這個文件夾，和瀏覽器裡的「這次換了什麼」頁面。</li>
+  <li><strong>掃一眼「這次換了什麼」：</strong>黃底的是拿不準的，請確認；不該換的取消勾選；漏掉的在下面「補充漏掉的」裡加上；然後按「重新生成」。</li>
+  <li>把批次文件夾裡的<strong>副本</strong>拖給智能體（Claude Code、Kimi Code、Codex、Cursor、網頁版 ChatGPT 都可以）。</li>
+</ol>
+<img src="img/report.png" alt="這次換了什麼">
+
+<h3>2. 還原：拿到 AI 的結果以後</h3>
+<ul>
+  <li><strong>文件：</strong>在 AI 生成或改過的文件上右鍵「還原（AI 脫敏助手）」，或拖到桌面「還原」圖標上。還原結果放在工作區<strong>旁邊</strong>的「AI脫敏已還原」文件夾裡（不在工作區裡面，智能體在工作區裡幹活時讀不到這些真數據），AI 改的其他內容都保留，只把代號換回真名。</li>
+  <li><strong>對話框裡的文字：</strong>把 AI 的回覆複製下來，打開桌面「AI 脫敏助手」→「文字脫敏 / 還原」，粘貼到右邊「文字還原」框，按「還原」。</li>
+</ul>
+<img src="img/text.png" alt="文字脫敏 / 還原">
+
+<h3>3. 代號是什麼樣子</h3>
+<table>
+  <tr><th>原文</th><th>AI 看到的</th></tr>
+  <tr><td>張三 ｜ 10月 ｜ 12,000</td><td>[人名_001] ｜ 10月 ｜ 12,000</td></tr>
+  <tr><td>北京宏達餐飲管理有限公司</td><td>[公司_001]</td></tr>
+  <tr><td>宏達（上面那家公司的簡稱）</td><td>[公司_001简称]</td></tr>
+  <tr><td>13800138000</td><td>[手机_001]</td></tr>
+</table>
+<p>同一個名字永遠是同一個代號，換多少個文件、隔多少天都一樣，所以 AI 照樣能按人名查找、匯總、去重、跨表對應。金額和日期默認不換，AI 能照常計算。</p>
+
+<h2>三、兩件一定要記住的事</h2>
+<div class="box warn">
+<p><strong>1. 對話框裡打的字不會被脫敏。</strong>要在智能體的對話框裡提到某個人或某家公司，先打開「AI 脫敏助手」→「查代號」，輸入名字查到代號，複製代號去提問。也可以把要求寫進一個說明文件（如 <code>說明.txt</code>），和數據一起脫敏後交給 AI。</p>
+<p><strong>2. 讓智能體只在脫敏工作區裡幹活。</strong>不要在放著原文件的文件夾裡打開智能體，否則它自己就能讀到原文件。最穩妥的做法：在智能體裡打開的文件夾，就選工作區裡的那個批次文件夾。</p>
+</div>
+
+<h2>四、讓識別更準：名單</h2>
+<p>工具會自動認出證件號、手機、卡號、信用代碼、郵箱，以及帶「有限公司」等字樣的公司名、「聯繫人：XXX」這類寫法的人名。但最準的辦法是給它一份名單：</p>
+<ul>
+  <li>打開「AI 脫敏助手」→「名單」，選「人名」或「公司/機構」，一行一個粘貼進去；</li>
+  <li>或者用「從表格導入」：填上客戶表、供應商表、員工表的路徑（在文件上按 Shift+右鍵 →「複製為路徑」），再填列名（如 <code>客户名称</code>）或列字母（如 <code>B</code>）。</li>
+  <li><strong>公司簡稱會自動推出來，但要你確認。</strong>比如認出全稱「北京宏達餐飲管理有限公司」以後，文件裡單獨寫的「宏達」也會被換成代號，並在「這次換了什麼」裡標黃；代號是 <code>[公司_001简称]</code> 這樣，AI 能看出它和全稱 <code>[公司_001]</code> 是同一家；還原時原樣換回「宏達」。不是簡稱的取消勾選就行。</li>
+</ul>
+<p>表格的姓名列、客戶列，以及「聯繫人：XXX」這類寫法裡認出的名字，工具會<strong>自動學會</strong>，以後在任何文件裡都換。學會了哪些，在「名單」頁下面的「自動學會的」裡能看到：認錯的按「刪除」就不再到處換（以前的代號照樣能還原），根本不該換的按「不換」。</p>
+<p>不需要換的詞（比如某個公共機構名）加到「白名單」。工具自帶一批公共機構和常見軟件名（稅務局、財政部、用友、金蝶……）。</p>
+
+<h2>五、支持哪些文件</h2>
+<table>
+  <tr><th>文件</th><th>怎麼處理</th></tr>
+  <tr><td>Excel（.xlsx .xlsm）</td><td>格式、公式、圖表都保留；表頭是「姓名、客戶、供應商、手機……」的列整列換；工作表名、批註、頁眉頁腳、文件作者也換。</td></tr>
+  <tr><td>老 Excel（.xls）</td><td>轉成 .xlsx 副本，字體顏色等格式不保留。</td></tr>
+  <tr><td>Word（.docx）</td><td>正文、表格、頁眉頁腳、腳註、批註、文本框、文件作者都換，格式保留。</td></tr>
+  <tr><td>CSV、文本、Markdown</td><td>編碼原樣保留（GBK 還是 UTF-8）。</td></tr>
+  <tr><td>帶文字的 PDF</td><td>抽出文字，生成「原名.脫敏.txt」給 AI，排版保不住。</td></tr>
+  <tr><td>掃描件 PDF、圖片、加密的文件</td><td>第一版不支持，<strong>也不會複製進工作區</strong>，報告裡會列出來。</td></tr>
+</table>
+
+<h2>六、安全設置</h2>
+<h3>啟動密碼（可選）</h3>
+<p>代號對照表（哪個代號對應哪個真名）和每次的報告都加密保存在這台電腦上，只有你的 Windows 賬號能解開。但智能體和本工具用的是同一個 Windows 賬號，<strong>一個能執行命令的智能體在理論上可以解開它們</strong>。</p><p>如果擔心這一點，到「設置」→「啟動密碼」設一個密碼：對照表和報告都要密碼才能解開。要注意，<strong>它只在「鎖著」的時候管用</strong>：輸入密碼解鎖後的 4 小時裡（到時自動重新上鎖），能執行命令的智能體仍有可能通過本工具讀到。不用的時候可以關機或註銷。忘了密碼只能從備份恢復。</p>
+<h3>工作區不要放在網盤裡</h3>
+<p>默認工作區是 <code>C:\Users\你的用戶名\AI脫敏工作區</code>。不要改到 OneDrive、百度網盤等會同步的文件夾裡，還原結果文件夾（默認在工作區旁邊的「AI脫敏已還原」，可以在「設置」裡改，但不能放在工作區裡面）也一樣，否則裡面的真數據會被傳到網上。放錯了工具會提醒。</p>
+
+<h2>七、備份（很重要）</h2>
+<p>對照表只存在這台電腦上。<strong>換電腦、重裝系統以前一定要先備份</strong>，否則以前交給 AI 的結果就再也還原不了。</p>
+<p>打開「AI 脫敏助手」→「備份」→ 填一個保存位置和密碼 →「導出」。換電腦後，在新電腦上裝好本工具，再到「備份」→「從備份恢復」。</p><p>恢復時如果備份和本機對照表有衝突（同一個代號在兩邊是不同的人或公司），工具會先停下來列出衝突，讓你選「以備份為準」或不恢復。</p>
+
+<h2>八、常見問題</h2>
+<table>
+  <tr><th>問題</th><th>怎麼辦</th></tr>
+  <tr><td>右鍵沒看到「脫敏給 AI」</td><td>Windows 11 要先點「顯示更多選項」；還沒有的話重新雙擊「安裝.cmd」。</td></tr>
+  <tr><td>報告說「文件被其他程序佔用」</td><td>先在 Excel / Word 裡把這個文件關掉，再脫敏一次。</td></tr>
+  <tr><td>報告是紅色的「還搜得到原文」</td><td>先別把副本交給 AI。在「補充漏掉的」裡加上，按「重新生成」。</td></tr>
+  <tr><td>還原後還有 [人名_xxx] 沒換回來</td><td>報告會列出「認不出的代號」——多半是 AI 自己編了一個編號，或者寫歪了。對照「查代號」手工改。</td></tr>
+  <tr><td>挪了工具所在的文件夾</td><td>在新位置雙擊「安裝.cmd」。</td></tr>
+  <tr><td>不想用了</td><td>雙擊「卸載.cmd」。它會問要不要連對照表一起刪；默認保留。工作區裡的文件不會動。</td></tr>
+</table>
+
+<div class="box info">
+<strong>脫敏做不到百分之百。</strong>名單沒覆蓋到的名字可能漏過去；金額加日期有時也能讓人猜出是哪家公司。每次交給 AI 前，請花半分鐘看一眼「這次換了什麼」。
+</div>
+</body>
+</html>

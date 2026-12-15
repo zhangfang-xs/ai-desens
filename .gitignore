@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# 打包和依賴（xlrd、pypdf 打包時才放進去）
+vendor/
+dist/
+*.zip
+# 內部開發記錄（含本機路徑和個人決定），不進倉庫
+docs/2026-12-04-*.md
+docs/驗收/
+sandbox/
+# 隱私詞清單：只在本機，用來檢查倉庫裡沒有私人信息
+.privacy-words.txt
+# 運行時可能生成的
+*.bak
+*.tmp
+@AutomationLog.txt
