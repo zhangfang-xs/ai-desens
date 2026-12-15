@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -34,11 +35,19 @@ def find_edge() -> Path:
 
 
 def make_pdf(html: Path, pdf: Path) -> None:
-    with tempfile.TemporaryDirectory() as prof:
-        subprocess.run([str(find_edge()), "--headless", "--disable-gpu", "--no-pdf-header-footer",
-                        f"--user-data-dir={prof}", f"--print-to-pdf={pdf}", html.resolve().as_uri()],
-                       check=True, timeout=120)
+    pdf = pdf.resolve()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as prof:
+        r = subprocess.run([str(find_edge()), "--headless=new", "--disable-gpu", "--no-first-run",
+                            "--no-default-browser-check", "--no-pdf-header-footer", f"--user-data-dir={prof}",
+                            f"--print-to-pdf={pdf}", html.resolve().as_uri()],
+                           capture_output=True, text=True, errors="replace", timeout=180)
+        for _ in range(120):          # Edge 的啟動程序可能先退出，PDF 稍後才寫完
+            if pdf.exists() and pdf.stat().st_size >= 10_000:
+                time.sleep(1)
+                break
+            time.sleep(0.5)
     if not pdf.exists() or pdf.stat().st_size < 10_000:
+        print(f"Edge exit={r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}", file=sys.stderr)
         raise SystemExit("使用說明 PDF 沒生成出來")
 
 
