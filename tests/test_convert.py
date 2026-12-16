@@ -124,3 +124,72 @@ def test_conversion_scripts_parse(tmp_path, kind):
            f"'{script}', [ref]$null, [ref]$e) | Out-Null; @($e).Count")
     out = subprocess.run([str(PS), "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60)
     assert out.stdout.strip() == "0", out.stdout + out.stderr
+
+
+def _wps_running() -> bool:
+    r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq wps.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True)
+    return '"wps.exe"' in r.stdout.lower()
+
+
+def _wait_word_gone(before: set, seconds: int) -> set:
+    for _ in range(seconds):
+        left = _word_pids() - before
+        if not left:
+            return set()
+        time.sleep(1)
+    return _word_pids() - before
+
+
+@pytest.mark.slow
+def test_word_quits_promptly_with_wps_background(tmp_path, fx, monkeypatch):
+    """WPS 的後台進程（雲服務等）一直開著，不能因此當成「用戶開著程序」而不讓 Word 退出。"""
+    monkeypatch.delenv("DESENS_NO_OFFICE", raising=False)
+    _need_office()
+    if not _wps_running():
+        pytest.skip("這台電腦沒開 WPS，測不到")
+    doc = tmp_path / "q.doc"
+    _make_doc(fx["sample.docx"], doc)
+    before = _word_pids()
+    assert convert.convert(doc, tmp_path / "q.docx", "word")
+    left = _wait_word_gone(before, 12)          # 正常 Quit 幾秒內就退；靠 30 秒後強關說明沒 Quit
+    for pid in left:
+        subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True)
+    assert not left, "Word 沒有在轉換後自己退出"
+
+
+@pytest.mark.slow
+def test_timeout_leaves_no_word(tmp_path, fx, monkeypatch):
+    """電腦很忙、Word 啟動超時：轉換放棄時，啟動到一半的 Word 也要關掉。"""
+    monkeypatch.delenv("DESENS_NO_OFFICE", raising=False)
+    _need_office()
+    doc = tmp_path / "t.doc"
+    _make_doc(fx["sample.docx"], doc)
+    before = _word_pids()
+    assert not convert.convert(doc, tmp_path / "t.docx", "word", timeout=1)
+    left = _wait_word_gone(before, 45)
+    for pid in left:
+        subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True)
+    assert not left, "超時後留下了 Word 進程"
+
+
+@pytest.mark.parametrize("prog,running,shared", [
+    ("Word.Application", ["wps"], False),           # WPS 後台進程一直在：Word 自己開的實例照樣要退出
+    ("Excel.Application", ["EXCEL", "wps"], False),  # Excel、Word 自動化總是新開一個實例
+    ("PowerPoint.Application", ["POWERPNT"], True),  # PowerPoint 單實例：用戶開著就連到用戶那個
+    ("PowerPoint.Application", ["wps"], False),
+    ("KWps.Application", ["wps"], True),             # WPS 單實例
+    ("KWps.Application", ["WINWORD"], False),
+])
+def test_shared_instance_rule(tmp_path, prog, running, shared):
+    """轉換腳本裡判斷「連到了用戶自己開著的程序、用完不能 Quit」的規則。"""
+    script = tmp_path / "conv.ps1"
+    script.write_text(convert._script("word"), encoding="utf-8-sig")
+    names = ",".join(f"'{n}'" for n in running)
+    cmd = ("$ast = [System.Management.Automation.Language.Parser]::ParseFile("
+           f"'{script}', [ref]$null, [ref]$null); "
+           "$f = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and "
+           "$args[0].Name -eq 'Test-Shared' }, $true) | Select-Object -First 1; "
+           "if (-not $f) { 'missing'; exit }; . ([scriptblock]::Create($f.Extent.Text)); "
+           f"Test-Shared '{prog}' @({names})")
+    out = subprocess.run([str(PS), "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == str(shared), out.stdout + out.stderr

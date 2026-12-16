@@ -50,15 +50,30 @@ function Save-Mine {
     Set-Content -LiteralPath $pidf -Value ($script:mineIds -join ',')
 }
 $script:mineIds = @()
+# 連到的是不是用戶自己開著的程序（用完不能 Quit）：Word、Excel 自動化總是新開一個實例；
+# PowerPoint 和 WPS 是單實例，用戶已經開著時 New-Object 會連到用戶那個。WPS 的後台進程不算「PowerPoint 開著」。
+function Test-Shared($prog, $names) {
+    if ($prog -like 'PowerPoint.*') { return [bool](@($names) -contains 'POWERPNT') }
+    if ($prog -match '^(KWps|Ket|KWpp|Wps|Et|Wpp)\.') { return [bool](@(@($names) | Where-Object { $_ -in 'wps', 'et', 'wpp' }).Count) }
+    return $false
+}
+# 啟動失敗（電腦太忙時常見 80080005）會留下啟動到一半的程序：關掉這次冒出來的自動化實例
+function Stop-Orphans {
+    Get-CimInstance Win32_Process -Filter "Name='WINWORD.EXE' OR Name='EXCEL.EXE' OR Name='POWERPNT.EXE'" -ErrorAction SilentlyContinue |
+        Where-Object { $before -notcontains $_.ProcessId -and $_.CommandLine -like '*-Embedding*' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
 $before = @(Get-Mine | ForEach-Object Id)
-# PowerPoint 和 WPS 是單實例：用戶自己已經開著時，New-Object 會連到用戶那個程序，用完不能 Quit
-$shared = (@($before).Count -gt 0) -and ('__KIND__' -eq 'powerpoint' -or (@(Get-Process -Name wps, et, wpp -ErrorAction SilentlyContinue).Count -gt 0))
+$beforeNames = @(Get-Process -Name POWERPNT, wps, et, wpp -ErrorAction SilentlyContinue | ForEach-Object Name)
+$shared = $false
 $app = $null
 foreach ($p in __PROGIDS__) {
-    for ($i = 0; $i -lt 3 -and -not $app; $i++) { try { $app = New-Object -ComObject $p } catch { Start-Sleep 2 } }
+    for ($i = 0; $i -lt 3 -and -not $app; $i++) {
+        try { $app = New-Object -ComObject $p; $shared = Test-Shared $p $beforeNames } catch { Stop-Orphans; Start-Sleep 2 }
+    }
     if ($app) { break }
 }
-if (-not $app) { Set-Content -LiteralPath $stf -Value 'fail'; exit 3 }
+if (-not $app) { Stop-Orphans; Set-Content -LiteralPath $stf -Value 'fail'; exit 3 }
 Save-Mine
 $doc = $null
 try {
@@ -101,8 +116,41 @@ def available(kind: str) -> bool:
 
 def _script(kind: str) -> str:
     progids = ", ".join(f"'{p}'" for p in _PROGIDS[kind])
-    return (_PS.replace("__PROCS__", _PROCS[kind]).replace("__PROGIDS__", progids).replace("__KIND__", kind)
+    return (_PS.replace("__PROCS__", _PROCS[kind]).replace("__PROGIDS__", progids)
             .replace("__OPEN_SAVE__", _OPEN_SAVE[kind]))
+
+
+_EXES = {"excel": ("EXCEL.EXE",), "word": ("WINWORD.EXE",), "powerpoint": ("POWERPNT.EXE",)}
+
+
+def _kill_new_automation(kind: str, before: set[int]) -> None:
+    """超時時腳本可能還沒來得及記下進程：關掉轉換開始後冒出來的 Office 自動化實例（命令行帶 -Embedding）。"""
+    flt = " OR ".join(f"Name='{n}'" for n in _EXES[kind])
+    keep = ",".join(str(p) for p in before) or "0"
+    cmd = (f"$keep = @({keep}); Get-CimInstance Win32_Process -Filter \"{flt}\" | "
+           "Where-Object { $keep -notcontains $_.ProcessId -and $_.CommandLine -like '*-Embedding*' } | "
+           "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    try:
+        subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", cmd], capture_output=True, timeout=60,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _pids(kind: str) -> set[int]:
+    out: set[int] = set()
+    for exe in _EXES[kind]:
+        try:
+            r = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/FO", "CSV", "/NH"], capture_output=True,
+                               text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for line in r.stdout.splitlines():
+            parts = line.split('","')
+            if len(parts) > 1 and parts[1].isdigit():
+                out.add(int(parts[1]))
+    return out
 
 
 def _kill(pids: str) -> None:
@@ -122,6 +170,7 @@ def convert(src: Path, dst: Path, kind: str, timeout: int = 120) -> bool:
         env = dict(os.environ, DESENS_CONV_SRC=str(Path(src).resolve()), DESENS_CONV_DST=str(Path(dst).resolve()),
                    DESENS_CONV_PID=str(pidf), DESENS_CONV_STATUS=str(stf))
         ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        before = _pids(kind)
         try:
             proc = subprocess.Popen([str(ps), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                                      str(script)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -148,6 +197,7 @@ def convert(src: Path, dst: Path, kind: str, timeout: int = 120) -> bool:
                 _kill(pidf.read_text("utf-8", "ignore"))
             except OSError:
                 pass
+            _kill_new_automation(kind, before)
     if status != "ok":
         return False
     try:
