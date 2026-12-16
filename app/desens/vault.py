@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -63,6 +64,7 @@ class Vault:
         self._report_key: bytes | None = None
         self._purge_backups = False
         self.recovered_from: str | None = None               # 主文件壞了、從備份打開時記下備份名
+        self._migrations: set[str] = set()                   # 做過的一次性遷移
 
     # ---------- 打開 / 保存 ----------
     @classmethod
@@ -113,6 +115,7 @@ class Vault:
         for a in d.get("abbr", []):
             self._put_abbr(a["cat"], a["num"], a["display"])
         self._report_salt = bytes.fromhex(d.get("report_salt", "")) or self._report_salt
+        self._migrations = set(d.get("migrations", []))
 
     def _to_json(self) -> dict:
         return {
@@ -125,6 +128,7 @@ class Vault:
             "allow": sorted(self._allow.values()),
             "abbr": [{"cat": c, "num": n, "display": a["display"]} for (c, n), a in sorted(self._abbr.items())],
             "report_salt": self._report_salt.hex(),
+            "migrations": sorted(self._migrations),
         }
 
     def save(self) -> None:
@@ -275,6 +279,25 @@ class Vault:
         return [(c, e["display"], e["num"]) for (c, _), e in self._entries.items()]
 
     # ---------- 名單 / 白名單 ----------
+    def migrate_numbers_v11(self) -> int:
+        """1.1.0 收緊了號碼規則：舊版當成卡號的單號、區劃不對的 15 位數字不再到處換（降成拿不準）。
+        條目和代號保留，舊結果照樣能還原。只做一次，返回降級的條數。"""
+        from .detect.rules import bin_ok, luhn_ok, order_like, region_ok
+        if "numbers_v11" in self._migrations:
+            return 0
+        n = 0
+        with self._lock:
+            for (c, norm), e in self._entries.items():
+                if not e["sure"]:
+                    continue
+                d = re.sub(r"\D", "", norm)
+                if (c == "account" and 16 <= len(d) <= 19 and luhn_ok(d) and order_like(d) and not bin_ok(d)) or \
+                   (c == "idcard" and len(d) == 15 and not region_ok(d)):
+                    e["sure"] = False
+                    n += 1
+            self._migrations.add("numbers_v11")
+        return n
+
     def known_names(self) -> dict[str, str]:
         out: dict[str, str] = {}
         for (c, n), e in self._entries.items():

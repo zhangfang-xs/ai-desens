@@ -377,6 +377,7 @@ def safe_name(s: str) -> str:
 def mask_paths(paths: list[Path], vault: Vault, s: Settings, now: datetime) -> BatchReport:
     ws = Path(s.workspace)
     bid, out_dir = _new_dir(ws, now.strftime("%Y-%m-%d"))
+    vault.migrate_numbers_v11()
     m = MaskSession(vault, build_context(vault, s), s.label_style)
     entries = _run_mask(_expand(paths), out_dir, m)
     vault.save()
@@ -395,6 +396,7 @@ def regenerate(batch_id: str, uncheck: list[str], add: list[tuple[str, str]], va
         vault.add_allow(o)
     for text, cat in add:
         vault.add_names(cat, [text])
+    vault.migrate_numbers_v11()
     m = MaskSession(vault, build_context(vault, s), s.label_style)
     out_dir = Path(old.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
