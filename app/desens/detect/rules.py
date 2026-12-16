@@ -28,6 +28,33 @@ def idcard_ok(s: str) -> bool:
     return False
 
 
+_PROVINCES = {"11", "12", "13", "14", "15", "21", "22", "23", "31", "32", "33", "34", "35", "36", "37", "41", "42",
+              "43", "44", "45", "46", "50", "51", "52", "53", "54", "61", "62", "63", "64", "65", "71", "81", "82",
+              "83"}
+_ID_CTX = ("身份证", "身份證", "证件", "證件", "id")
+
+
+def region_ok(s: str) -> bool:
+    """身份證前兩位是省級行政區劃代碼。"""
+    return s[:2] in _PROVINCES
+
+
+def order_like(d: str) -> bool:
+    """像單號：以 19xx/20xx 年加 01–12 月開頭。"""
+    return len(d) >= 6 and d[:2] in ("19", "20") and d[4:6].isdigit() and 1 <= int(d[4:6]) <= 12
+
+
+def bin_ok(d: str) -> bool:
+    """常見發卡行前綴：銀聯 62、Visa 4、萬事達 51–55 和 2221–2720、運通 34/37、JCB 35。"""
+    return (d.startswith(("62", "4", "34", "37", "35")) or (d[:2].isdigit() and 51 <= int(d[:2]) <= 55)
+            or (d[:4].isdigit() and 2221 <= int(d[:4]) <= 2720))
+
+
+def _ctx_before(text: str, start: int, words, n: int = 8) -> bool:
+    ctx = text[max(0, start - n):start].lower()
+    return any(k in ctx for k in words)
+
+
 def luhn_ok(s: str) -> bool:
     if not s.isdigit():
         return False
@@ -71,8 +98,12 @@ def _hits_for(cat: str, text: str) -> list[Hit]:
     out: list[Hit] = []
     if cat == "idcard":
         for m in _ID_RE.finditer(text):
-            if idcard_ok(m.group()):
-                out.append(Hit(m.start(), m.end(), cat, m.group(), "rule", True))
+            s = m.group()
+            if not idcard_ok(s):
+                continue
+            if len(s) == 15 and not (region_ok(s) and _ctx_before(text, m.start(), _ID_CTX)):
+                continue           # 15 位老身份證沒有校驗位，很容易和單號、編號撞：要合法區劃和上下文
+            out.append(Hit(m.start(), m.end(), cat, s, "rule", True))
     elif cat == "uscc":
         for m in _USCC_RE.finditer(text):
             if uscc_ok(m.group()):
@@ -80,9 +111,9 @@ def _hits_for(cat: str, text: str) -> list[Hit]:
     elif cat == "account":
         for m in _NUM_RE.finditer(text):
             digits = re.sub(r"[ -]", "", m.group())
-            ctx = text[max(0, m.start() - 8):m.start()].lower()
-            if (16 <= len(digits) <= 19 and luhn_ok(digits)) or \
-               (12 <= len(digits) <= 22 and any(k in ctx for k in _ACCT_CTX)):
+            has_ctx = _ctx_before(text, m.start(), _ACCT_CTX)
+            card = 16 <= len(digits) <= 19 and luhn_ok(digits) and (bin_ok(digits) and not order_like(digits))
+            if card or (12 <= len(digits) <= 22 and has_ctx):
                 out.append(Hit(m.start(), m.end(), cat, m.group(), "rule", True))
     elif cat == "mobile":
         out = [Hit(m.start(), m.end(), cat, m.group(), "rule", True) for m in _MOBILE_RE.finditer(text)]

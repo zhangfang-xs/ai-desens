@@ -119,6 +119,11 @@ def _forced(text: str, ctx: DetectContext, forced: str, forced_source: str) -> l
         return [Hit(start, start + len(s), forced, s, forced_source, True)]
     # 號碼類：要像樣的號碼才整格換；不像就交給規則（規則找不到就不換）
     digits = re.sub(r"\D", "", s)
+    if forced == "idcard":
+        v = re.sub(r"\s", "", s)
+        if rules.idcard_ok(v) and (len(v) == 18 or rules.region_ok(v)):
+            return [Hit(start, start + len(s), forced, s, forced_source, True)]
+        return None
     if forced == "account" and _ACCOUNTISH.fullmatch(s) and 12 <= len(digits) <= 22:
         return [Hit(start, start + len(s), forced, s, forced_source, True)]
     if forced == "phone" and _PHONEISH.fullmatch(s) and 7 <= len(digits) <= 16:
