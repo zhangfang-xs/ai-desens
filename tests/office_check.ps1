@@ -42,4 +42,26 @@ $job = Start-Job -ArgumentList (, $wdFiles) -ScriptBlock {
     } finally { $wd.Quit() }
 }
 if (Wait-Job $job -Timeout 180) { $results += Receive-Job $job } else { Stop-Job $job; $results += 'BAD Word 超時（多半是彈了修復對話框）' }
+
+$ppFiles = @(Get-ChildItem $Dir -Filter *.pptx | ForEach-Object FullName)
+if ($ppFiles.Count) {
+    $job = Start-Job -ArgumentList (, $ppFiles) -ScriptBlock {
+        param($files)
+        $pp = $null
+        for ($i = 0; $i -lt 5 -and -not $pp; $i++) { try { $pp = New-Object -ComObject PowerPoint.Application } catch { Start-Sleep 3 } }
+        try {
+            foreach ($f in $files) {
+                try {
+                    # 只讀、無窗口打開；要修復的文件會直接拋錯
+                    $pr = $pp.Presentations.Open($f, -1, 0, 0)
+                    $t = ''
+                    foreach ($sh in $pr.Slides.Item(1).Shapes) { if ($sh.HasTextFrame) { $t = $sh.TextFrame.TextRange.Text.Trim(); break } }
+                    "OK  " + (Split-Path $f -Leaf) + " | 頁數=" + $pr.Slides.Count + " | 第一個文本框=" + $t
+                    $pr.Close()
+                } catch { "BAD " + (Split-Path $f -Leaf) + " | " + $_.Exception.Message }
+            }
+        } finally { $pp.Quit() }
+    }
+    if (Wait-Job $job -Timeout 180) { $results += Receive-Job $job } else { Stop-Job $job; $results += 'BAD PowerPoint 超時（多半是彈了修復對話框）' }
+}
 $results
