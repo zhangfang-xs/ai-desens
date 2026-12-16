@@ -17,6 +17,7 @@ class FileResult:
 _MASK = {".xlsx": "xlsx", ".xlsm": "xlsx", ".xls": "xls", ".docx": "docx", ".csv": "textfile", ".tsv": "textfile",
          ".txt": "textfile", ".md": "textfile", ".pdf": "pdf",
          ".pptx": "pptx", ".potx": "pptx", ".json": "jsonfile",
+         ".html": "htmlfile", ".htm": "htmlfile", ".xml": "htmlfile",
          ".doc": "legacy", ".rtf": "legacy", ".wps": "legacy", ".ppt": "legacy", ".dps": "legacy", ".et": "legacy"}
 _RESTORE = {".xlsx": "xlsx", ".xlsm": "xlsx", ".xltx": "xlsx", ".docx": "docx", ".dotx": "docx",
             ".pptx": "pptx", ".potx": "pptx", ".json": "jsonfile"}
