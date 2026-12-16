@@ -1,6 +1,7 @@
 """批次：把一組文件/文件夾脫敏到工作區的一個批次文件夾，或把 AI 的結果還原到「已還原」。"""
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -17,7 +18,7 @@ from .detect.abbrev import derive as derive_abbrev
 from .detect.guess import guess_names
 from .detect.names import default_allowlist
 from .detect.ollama import Budget, make_client, model_suggest, ping
-from .formats import FileResult, handler_for, textfile
+from .formats import FileResult, handler_for, skip_note, textfile
 from .masker import LeakIndex, MaskSession, Replacement, RestoreSession, xml_visible_text
 from .normalize import normalize
 from .paths import app_data_dir, synced_folder_name
@@ -283,7 +284,7 @@ def _error_note(e: BaseException) -> str:
 def _mask_one(src: Path, rel: Path, out_dir: Path, m: MaskSession, planned: dict[str, str] | None) -> FileEntry:
     h = handler_for(src)
     if h is None:
-        return FileEntry(str(src), None, FileResult("skipped", "不支持這種文件，沒有複製"))
+        return FileEntry(str(src), None, FileResult("skipped", skip_note(src) or "不支持這種文件，沒有複製"))
     parts = [m.literal(m.text(x, src.name), src.name) for x in rel.parts[:-1]]
     tmp = out_dir.joinpath(*parts, f".desens-{uuid.uuid4().hex}{h.masked_suffix(src)}")
     tmp.parent.mkdir(parents=True, exist_ok=True)
@@ -323,7 +324,7 @@ def _add_guesses(entries: list[FileEntry], m: MaskSession) -> None:
                 m.suggestions.append((w, "person", name, "guess"))
 
 
-_MODEL_SUFFIXES = {".docx", ".txt", ".md", ".pdf"}       # 小模型只查正文類文件，不查表格
+_MODEL_SUFFIXES = {".docx", ".pptx", ".txt", ".md", ".pdf", ".eml", ".html", ".htm"}   # 小模型只查正文類文件，不查表格
 _DOCX_TEXT = re.compile(r"word/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$")
 
 
@@ -335,6 +336,24 @@ def source_text(path: Path) -> str:
             with zipfile.ZipFile(path) as z:
                 return "\n".join(xml_visible_text(z.read(n).decode("utf-8", "ignore")) for n in z.namelist()
                                  if _DOCX_TEXT.match(n))
+        if suf == ".pptx":
+            with zipfile.ZipFile(path) as z:
+                return "\n".join(xml_visible_text(z.read(n).decode("utf-8", "ignore")) for n in z.namelist()
+                                 if re.match(r"ppt/(slides|notesSlides)/[^/]+\.xml$", n))
+        if suf == ".eml":
+            import email
+            import email.policy
+            msg = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
+            out = [str(msg.get("Subject", ""))]
+            for p in msg.walk():
+                if p.get_content_maintype() == "text" and not p.is_attachment():
+                    t = p.get_content()
+                    out.append(re.sub(r"<[^>]+>", " ", t) if p.get_content_subtype() == "html" else t)
+            return "\n".join(out)
+        if suf in (".html", ".htm"):
+            t = textfile.decode(path.read_bytes())[0]
+            t = re.sub(r"<(script|style)\b.*?</\1\s*>", " ", t, flags=re.S | re.I)
+            return html.unescape(re.sub(r"<[^>]+>", " ", t))
         if suf == ".pdf":
             from pypdf import PdfReader
             return "\n".join((pg.extract_text() or "") for pg in PdfReader(str(path)).pages)

@@ -17,12 +17,25 @@ class FileResult:
 _MASK = {".xlsx": "xlsx", ".xlsm": "xlsx", ".xls": "xls", ".docx": "docx", ".csv": "textfile", ".tsv": "textfile",
          ".txt": "textfile", ".md": "textfile", ".pdf": "pdf",
          ".pptx": "pptx", ".potx": "pptx", ".json": "jsonfile",
-         ".html": "htmlfile", ".htm": "htmlfile", ".xml": "htmlfile",
+         ".html": "htmlfile", ".htm": "htmlfile", ".xml": "htmlfile", ".eml": "eml",
          ".doc": "legacy", ".rtf": "legacy", ".wps": "legacy", ".ppt": "legacy", ".dps": "legacy", ".et": "legacy"}
 _RESTORE = {".xlsx": "xlsx", ".xlsm": "xlsx", ".xltx": "xlsx", ".docx": "docx", ".dotx": "docx",
             ".pptx": "pptx", ".potx": "pptx", ".json": "jsonfile"}
 _RESTORE_TEXT = {".csv", ".tsv", ".txt", ".md", ".json", ".html", ".htm", ".py", ".sql", ".xml", ".log", ".js",
                  ".css", ".yaml", ".yml", ".ini", ".tex", ".r", ".ipynb"}
+
+
+_IMAGES = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic"}
+
+
+def skip_note(path: Path) -> str | None:
+    """不支持脫敏、但值得說清楚的文件。"""
+    ext = Path(path).suffix.lower()
+    if ext == ".msg":
+        return "Outlook 的 .msg 不支持，請在 Outlook 裡另存為 .eml 再脫敏；沒有複製"
+    if ext in _IMAGES:
+        return "圖片裡的字沒處理，沒有複製（圖片要給 AI 的話，請先自己確認上面沒有真名真號）"
+    return None
 
 
 def handler_for(path: Path, for_restore: bool = False) -> ModuleType | None:
