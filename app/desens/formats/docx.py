@@ -10,7 +10,7 @@ from ..detect.headers import category_for_header
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan, xml_visible_text
 from . import FileResult
 from .ooxml import (embedded_note, is_encrypted_office, mask_text_nodes, read_parts, restore_office,
-                    rewrite_attr, rewrite_elements, rewrite_runs, strip_previews, write_parts)
+                    mask_embedded, rewrite_attr, rewrite_elements, rewrite_runs, strip_previews, write_parts)
 
 _TEXT_PARTS = re.compile(r"word/(document|header\d*|footer\d*|footnotes|endnotes|comments|glossary/document)\.xml$")
 _TBL_TAG = re.compile(r"<w:tbl(?=[\s>])[^>]*>|</w:tbl>")
@@ -55,7 +55,7 @@ def _one_table(xml: str, a: int, b: int, kw: dict[str, list[str]], out: dict[int
                     out[p.start()] = cols[i]
 
 
-def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
+def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = None, _depth: int = 0) -> FileResult:
     if is_encrypted_office(src):
         return FileResult("error", "文件設了密碼（加密的 Office 文件），不支持")
     try:
@@ -64,7 +64,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
         return FileResult("error", "文件損壞，打不開")
     if "word/document.xml" not in parts:
         return FileResult("error", "不是有效的 Word 文件")
-    name = Path(src).name
+    name = display_name or Path(src).name
     kw = m.ctx.header_keywords
     m.check_source("\n".join(b.decode("utf-8", "ignore") for n, b in parts.items() if n.endswith(".xml")), name)
 
@@ -101,6 +101,8 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
             xml = rewrite_attr(xml, "w:author", person)          # 批註、修訂的作者
         parts[n] = xml.encode("utf-8")
 
+    # 嵌入文件放在正文之後：正文裡認出的名字（表格姓名列、「联系人：」）嵌入的表格裡也要換
+    emb_done, emb_leaks, emb_notes = mask_embedded(parts, m, name, _depth)
     for n in list(parts):        # 兜底
         if n.endswith((".xml", ".rels", ".vml")):
             parts[n] = m.literal_xml(parts[n].decode("utf-8"), name).encode("utf-8")
@@ -111,8 +113,8 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
     leaks = sorted({p for p, _ in leak_scan(
         [(n, xml_visible_text(b.decode("utf-8", "ignore"))) for n, b in parts.items()
          if n.endswith((".xml", ".rels", ".vml"))], m.index(), rules)})
-    return FileResult("ok", embedded_note(parts, thumbs, previews), leaks)
+    return FileResult("ok", embedded_note(parts, thumbs, previews, emb_done, emb_notes), leaks + emb_leaks)
 
 
-def restore_file(src: Path, dst: Path, r: RestoreSession) -> FileResult:
-    return restore_office(src, dst, r, run_parts=_TEXT_PARTS)
+def restore_file(src: Path, dst: Path, r: RestoreSession, _depth: int = 0) -> FileResult:
+    return restore_office(src, dst, r, run_parts=_TEXT_PARTS, _depth=_depth)

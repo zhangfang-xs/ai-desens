@@ -1,6 +1,7 @@
 """批次：把一組文件/文件夾脫敏到工作區的一個批次文件夾，或把 AI 的結果還原到「已還原」。"""
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -17,7 +18,7 @@ from .detect.abbrev import derive as derive_abbrev
 from .detect.guess import guess_names
 from .detect.names import default_allowlist
 from .detect.ollama import Budget, make_client, model_suggest, ping
-from .formats import FileResult, handler_for, textfile
+from .formats import FileResult, handler_for, skip_note, textfile
 from .masker import LeakIndex, MaskSession, Replacement, RestoreSession, xml_visible_text
 from .normalize import normalize
 from .paths import app_data_dir, synced_folder_name
@@ -283,7 +284,7 @@ def _error_note(e: BaseException) -> str:
 def _mask_one(src: Path, rel: Path, out_dir: Path, m: MaskSession, planned: dict[str, str] | None) -> FileEntry:
     h = handler_for(src)
     if h is None:
-        return FileEntry(str(src), None, FileResult("skipped", "不支持這種文件，沒有複製"))
+        return FileEntry(str(src), None, FileResult("skipped", skip_note(src) or "不支持這種文件，沒有複製"))
     parts = [m.literal(m.text(x, src.name), src.name) for x in rel.parts[:-1]]
     tmp = out_dir.joinpath(*parts, f".desens-{uuid.uuid4().hex}{h.masked_suffix(src)}")
     tmp.parent.mkdir(parents=True, exist_ok=True)
@@ -323,7 +324,7 @@ def _add_guesses(entries: list[FileEntry], m: MaskSession) -> None:
                 m.suggestions.append((w, "person", name, "guess"))
 
 
-_MODEL_SUFFIXES = {".docx", ".txt", ".md", ".pdf"}       # 小模型只查正文類文件，不查表格
+_MODEL_SUFFIXES = {".docx", ".pptx", ".txt", ".md", ".pdf", ".eml", ".html", ".htm"}   # 小模型只查正文類文件，不查表格
 _DOCX_TEXT = re.compile(r"word/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$")
 
 
@@ -335,6 +336,24 @@ def source_text(path: Path) -> str:
             with zipfile.ZipFile(path) as z:
                 return "\n".join(xml_visible_text(z.read(n).decode("utf-8", "ignore")) for n in z.namelist()
                                  if _DOCX_TEXT.match(n))
+        if suf == ".pptx":
+            with zipfile.ZipFile(path) as z:
+                return "\n".join(xml_visible_text(z.read(n).decode("utf-8", "ignore")) for n in z.namelist()
+                                 if re.match(r"ppt/(slides|notesSlides)/[^/]+\.xml$", n))
+        if suf == ".eml":
+            import email
+            import email.policy
+            msg = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
+            out = [str(msg.get("Subject", ""))]
+            for p in msg.walk():
+                if p.get_content_maintype() == "text" and not p.is_attachment():
+                    t = p.get_content()
+                    out.append(re.sub(r"<[^>]+>", " ", t) if p.get_content_subtype() == "html" else t)
+            return "\n".join(out)
+        if suf in (".html", ".htm"):
+            t = textfile.decode(path.read_bytes())[0]
+            t = re.sub(r"<(script|style)\b.*?</\1\s*>", " ", t, flags=re.S | re.I)
+            return html.unescape(re.sub(r"<[^>]+>", " ", t))
         if suf == ".pdf":
             from pypdf import PdfReader
             return "\n".join((pg.extract_text() or "") for pg in PdfReader(str(path)).pages)
@@ -397,13 +416,30 @@ def _content_text(path: Path) -> str:
     return _output_text(path)
 
 
+def _zip_text(data: bytes, depth: int = 0) -> str:
+    """Office 文件裡的文字，連同嵌入的 Office 文件（遞歸）。"""
+    import io
+    out = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for n in z.namelist():
+            if n.endswith((".xml", ".rels", ".vml")):
+                out.append(xml_visible_text(z.read(n).decode("utf-8", "ignore")))
+            elif depth < 4 and "embeddings/" in n and n.lower().endswith((".xlsx", ".xlsm", ".docx", ".pptx")):
+                try:
+                    out.append(_zip_text(z.read(n), depth + 1))
+                except zipfile.BadZipFile:
+                    pass
+    return "\n".join(out)
+
+
 def _output_text(path: Path) -> str:
-    """副本裡人能看到的文字（判斷要不要重做用）。"""
+    """副本裡人能看到的文字，包括嵌入文件和郵件的各部分（判斷要不要重做用）。"""
     try:
+        if path.suffix.lower() == ".eml":
+            from .formats.eml import message_text
+            return message_text(path.read_bytes())
         if zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as z:
-                return "\n".join(xml_visible_text(z.read(n).decode("utf-8", "ignore")) for n in z.namelist()
-                                 if n.endswith((".xml", ".rels", ".vml")))
+            return _zip_text(path.read_bytes())
         raw = path.read_bytes()
         try:
             return textfile.decode(raw)[0]
@@ -579,7 +615,10 @@ def restore_paths(paths: list[Path], vault: Vault, s: Settings, now: datetime) -
             continue
         folder, rel_in = (base / b, rel_in_batch) if b else (loose, rel)
         folder.mkdir(parents=True, exist_ok=True)
-        dst = _unique(folder.joinpath(*[safe_name(r.text(x, src.name)) for x in Path(rel_in).parts]))
+        names = [safe_name(r.text(x, src.name)) for x in Path(rel_in).parts]
+        if hasattr(h, "restored_name"):          # 代號對照清單之類：輸出名由處理器定
+            names[-1] = h.restored_name(names[-1])
+        dst = _unique(folder.joinpath(*names))
         try:
             res = h.restore_file(src, dst, r)
         except Exception as e:  # noqa: BLE001

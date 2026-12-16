@@ -15,7 +15,7 @@ from ..codes import find_codes
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan, xml_visible_text
 from . import FileResult
 from .ooxml import (embedded_note, is_encrypted_office, mask_text_nodes, read_parts, restore_office, rewrite_attr,
-                    rewrite_elements, rewrite_text_groups, strip_previews, write_parts)
+                    mask_embedded, rewrite_elements, rewrite_text_groups, strip_previews, write_parts)
 
 _CELL_RE = re.compile(r"<c(?=[\s>/])(?P<attrs>[^>]*?)(?:/>|>(?P<body>.*?)</c>)", re.S)
 _ATTR_RE = re.compile(r'(\w+(?::\w+)?)="([^"]*)"')
@@ -138,7 +138,8 @@ def mask_header_footer(text: str, xm: "_XlsxMasker") -> str:
     return "".join(p if _HF_CODE.fullmatch(p) or not p else xm.text(p) for p in _HF_CODE.split(text))
 
 
-def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, display_name: str | None = None) -> FileResult:
+def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, display_name: str | None = None,
+              _depth: int = 0) -> FileResult:
     if is_encrypted_office(src):
         return FileResult("error", "文件設了密碼（加密的 Office 文件），不支持")
     try:
@@ -338,8 +339,10 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
     # 工作表名裡的名字是這個文件後面才認出來的：從頭再做一遍，這次第一步就會改名（次數不重複算）
     if not _retry and any(old not in xm.renames and m.index().find(old) for old in sheet_names):
         m.rollback(checkpoint)
-        return mask_file(src, dst, m, _retry=True, display_name=display_name)
+        return mask_file(src, dst, m, _retry=True, display_name=display_name, _depth=_depth)
 
+    # 嵌入文件放在表格之後：表裡認出的名字嵌入的文件裡也要換
+    emb_done, emb_leaks, emb_notes = mask_embedded(parts, m, name, _depth)
     # 6. 兜底：所有 XML 再按字面把本批已換過的原文換掉（工作表名、定義名、公式除外）
     for n in list(parts):
         if n.endswith((".xml", ".rels", ".vml")):
@@ -351,9 +354,9 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
     leaks = sorted({p for p, _ in leak_scan(
         [(n, xml_visible_text(b.decode("utf-8", "ignore"))) for n, b in parts.items()
          if n.endswith((".xml", ".rels", ".vml"))], m.index(), rules)})
-    emb = embedded_note(parts, thumbs, previews)
+    emb = embedded_note(parts, thumbs, previews, emb_done, emb_notes)
     notes = xm.notes + ([emb] if emb else [])
-    return FileResult("ok", "；".join(notes), leaks)
+    return FileResult("ok", "；".join(notes), leaks + emb_leaks)
 
 
 _SHEET_NAME_ATTR = re.compile(r'(<sheet\b[^>]*?\bname=")([^"]*)(")')
@@ -404,8 +407,8 @@ def _fix_numbers(parts: dict[str, bytes], numbers: set[str]) -> None:
             parts[name] = y.encode("utf-8")
 
 
-def restore_file(src: Path, dst: Path, r: RestoreSession) -> FileResult:
+def restore_file(src: Path, dst: Path, r: RestoreSession, _depth: int = 0) -> FileResult:
     def post(parts: dict[str, bytes]) -> list[str]:
         _fix_numbers(parts, r.numbers)
         return _fix_sheet_names(parts)
-    return restore_office(src, dst, r, post=post)
+    return restore_office(src, dst, r, post=post, _depth=_depth)
