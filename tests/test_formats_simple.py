@@ -92,7 +92,8 @@ def test_xls_converted(tmp_path, vault, fx, ctx):
 def test_handler_for():
     assert handler_for(Path("a.XLSX")).__name__.endswith("xlsx")
     assert handler_for(Path("a.csv")) is textfile and handler_for(Path("a.md")) is textfile
-    assert handler_for(Path("a.pdf")) is pdf and handler_for(Path("a.pdf"), for_restore=True) is None
+    from desens.formats import lookup
+    assert handler_for(Path("a.pdf")) is pdf and handler_for(Path("a.pdf"), for_restore=True) is lookup
     from desens.formats import jsonfile
     assert handler_for(Path("a.json")) is jsonfile and handler_for(Path("a.json"), for_restore=True) is jsonfile
     assert handler_for(Path("a.png")) is None

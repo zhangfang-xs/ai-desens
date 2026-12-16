@@ -598,7 +598,10 @@ def restore_paths(paths: list[Path], vault: Vault, s: Settings, now: datetime) -
             continue
         folder, rel_in = (base / b, rel_in_batch) if b else (loose, rel)
         folder.mkdir(parents=True, exist_ok=True)
-        dst = _unique(folder.joinpath(*[safe_name(r.text(x, src.name)) for x in Path(rel_in).parts]))
+        names = [safe_name(r.text(x, src.name)) for x in Path(rel_in).parts]
+        if hasattr(h, "restored_name"):          # 代號對照清單之類：輸出名由處理器定
+            names[-1] = h.restored_name(names[-1])
+        dst = _unique(folder.joinpath(*names))
         try:
             res = h.restore_file(src, dst, r)
         except Exception as e:  # noqa: BLE001

@@ -20,7 +20,9 @@ _MASK = {".xlsx": "xlsx", ".xlsm": "xlsx", ".xls": "xls", ".docx": "docx", ".csv
          ".html": "htmlfile", ".htm": "htmlfile", ".xml": "htmlfile", ".eml": "eml",
          ".doc": "legacy", ".rtf": "legacy", ".wps": "legacy", ".ppt": "legacy", ".dps": "legacy", ".et": "legacy"}
 _RESTORE = {".xlsx": "xlsx", ".xlsm": "xlsx", ".xltx": "xlsx", ".docx": "docx", ".dotx": "docx",
-            ".pptx": "pptx", ".potx": "pptx", ".json": "jsonfile"}
+            ".pptx": "pptx", ".potx": "pptx", ".json": "jsonfile",
+            ".pdf": "lookup", ".png": "lookup", ".jpg": "lookup", ".jpeg": "lookup", ".bmp": "lookup",
+            ".gif": "lookup", ".tif": "lookup", ".tiff": "lookup"}
 _RESTORE_TEXT = {".csv", ".tsv", ".txt", ".md", ".json", ".html", ".htm", ".py", ".sql", ".xml", ".log", ".js",
                  ".css", ".yaml", ".yml", ".ini", ".tex", ".r", ".ipynb"}
 
