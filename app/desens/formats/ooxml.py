@@ -201,7 +201,7 @@ def rewrite_attr(xml: str, attr: str, transform: Callable[[str], str]) -> str:
 
 def restore_office(src: Path, dst: Path, r, run_parts: "re.Pattern | None" = None,
                    run_tags: tuple[str, str] = ("w:p", "w:t"),
-                   post: "Callable[[dict[str, bytes]], list[str]] | None" = None) -> "FileResult":
+                   post: "Callable[[dict[str, bytes]], list[str]] | None" = None, _depth: int = 0) -> "FileResult":
     """xlsx / docx / pptx 通用還原：所有 XML 部件裡的代號換回原文。
 
     run_parts 匹配的部件先按段落精確還原（代號被拆在幾個 run 裡也能認出），再做一遍整串還原。
@@ -225,20 +225,103 @@ def restore_office(src: Path, dst: Path, r, run_parts: "re.Pattern | None" = Non
                 x = rewrite_runs(x, run_tags[0], run_tags[1], lambda s, _pos: r.edits(s, name))
             parts[n] = r.text(x, name, xml=True).encode("utf-8")
     notes = post(parts) if post else []
+    notes += restore_embedded(parts, r, name, _depth)
     write_parts(dst, infos, parts)
     return FileResult("ok", "；".join(notes))
 
 
-def embedded_note(parts: dict[str, bytes], thumbs: int = 0, previews: int = 0) -> str:
+def embedded_note(parts: dict[str, bytes], thumbs: int = 0, previews: int = 0, done: int = 0,
+                  skipped: "list[str] | tuple[str, ...]" = ()) -> str:
     notes = []
-    if any("/embeddings/" in n or n.lower().endswith(".bin") for n in parts):
-        notes.append("文件裡有嵌入的對象（如圖表數據、OLE 對象、宏），工具沒有檢查裡面的內容；交給 AI 前請確認，或先刪掉這些對象")
+    other = [n for n in parts if "/embeddings/" in n and not _EMB_OFFICE.search(n) and not n.lower().endswith(".bin")]
+    if done:
+        notes.append(f"{done} 個嵌入的 Office 文件也一起換了")
+    if other:
+        notes.append("文件裡還有別的嵌入對象（如 PDF、宏），裡面的內容沒有處理；交給 AI 前請確認，或先刪掉這些對象")
+    notes += list(skipped)
     if thumbs:
         notes.append("已刪掉文件自帶的縮略圖（上面是原文）")
     if previews:
-        notes.append(f"{previews} 張預覽圖或矢量圖片已換成空白（上面畫的是原文，副本裡這些位置會是空框）；"
-                     "注意嵌入對象本身的內容還是原文，交給 AI 前請刪掉這些對象")
+        if done:
+            notes.append(f"{previews} 張預覽圖或矢量圖片已換成空白（上面畫的是原文，副本裡這些位置會是空框；"
+                         "雙擊嵌入對象會顯示已經換過的內容）")
+        else:
+            notes.append(f"{previews} 張預覽圖或矢量圖片已換成空白（上面畫的是原文，副本裡這些位置會是空框）；"
+                         "注意嵌入對象本身的內容還是原文，交給 AI 前請刪掉這些對象")
     return "；".join(notes)
+
+
+# ---------- 嵌入的 Office 文件：遞歸脫敏、還原 ----------
+_EMB_OFFICE = re.compile(r"(?:^|/)embeddings/[^/]+\.(xlsx|xlsm|docx|pptx)$", re.I)
+_EMB_MODULE = {"xlsx": "xlsx", "xlsm": "xlsx", "docx": "docx", "pptx": "pptx"}
+MAX_DEPTH = 3
+
+
+def _embedded_items(parts: dict[str, bytes]):
+    for n in sorted(parts):
+        mm = _EMB_OFFICE.search(n)
+        if mm:
+            yield n, mm.group(1).lower()
+
+
+def _still_has_originals(data: bytes, m) -> bool:
+    import io
+    from ..masker import LEAK_RULES, leak_scan, xml_visible_text
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            probes = [(n, xml_visible_text(z.read(n).decode("utf-8", "ignore"))) for n in z.namelist()
+                      if n.endswith((".xml", ".rels", ".vml"))]
+    except zipfile.BadZipFile:
+        return False
+    return bool(leak_scan(probes, m.index(), LEAK_RULES & m.ctx.enabled))
+
+
+def mask_embedded(parts: dict[str, bytes], m, name: str, depth: int = 0) -> tuple[int, list[str], list[str]]:
+    """嵌入的 xlsx/docx/pptx 用同一個會話脫敏（代號和正文一致），放回原位置。返回（處理了幾個, 殘留, 說明）。"""
+    import importlib
+    import tempfile
+    done, leaks, notes = 0, [], []
+    if any("/embeddings/" in n and n.lower().endswith(".bin") for n in parts):
+        notes.append("有老格式嵌入對象（.bin），裡面的內容沒有處理；交給 AI 前請刪掉")
+    for n, ext in _embedded_items(parts):
+        short = Path(n).name
+        if depth >= MAX_DEPTH:
+            notes.append(f"嵌入套嵌入超過 {MAX_DEPTH} 層，更深一層的 {short} 沒有處理，交給 AI 前請刪掉")
+            continue
+        h = importlib.import_module(f"{__package__}.{_EMB_MODULE[ext]}")
+        with tempfile.TemporaryDirectory(prefix="desens-emb-", ignore_cleanup_errors=True) as td:
+            src, dst = Path(td) / f"in.{ext}", Path(td) / f"out.{ext}"
+            src.write_bytes(parts[n])
+            r = h.mask_file(src, dst, m, display_name=f"{name}→{short}", _depth=depth + 1)
+            if r.status == "ok":
+                parts[n] = dst.read_bytes()
+                done += 1
+                leaks += [f"嵌入的 {short}：{x}" for x in r.leaks]
+                if not r.leaks and _still_has_originals(parts[n], m):     # 外層自己也查一遍嵌入文件
+                    leaks.append(f"嵌入的 {short}")
+                notes += [x for x in r.note.split("；") if "嵌入" in x and "一起換了" not in x]
+            else:
+                notes.append(f"嵌入的 {short} 沒有處理成功（{r.note}），交給 AI 前請刪掉")
+    return done, leaks, notes
+
+
+def restore_embedded(parts: dict[str, bytes], r, name: str, depth: int = 0) -> list[str]:
+    import importlib
+    import tempfile
+    notes = []
+    for n, ext in _embedded_items(parts):
+        if depth >= MAX_DEPTH:
+            continue
+        h = importlib.import_module(f"{__package__}.{_EMB_MODULE[ext]}")
+        with tempfile.TemporaryDirectory(prefix="desens-emb-", ignore_cleanup_errors=True) as td:
+            src, dst = Path(td) / f"in.{ext}", Path(td) / f"out.{ext}"
+            src.write_bytes(parts[n])
+            res = h.restore_file(src, dst, r, _depth=depth + 1)
+            if res.status == "ok":
+                parts[n] = dst.read_bytes()
+            else:
+                notes.append(f"嵌入的 {Path(n).name} 沒有還原成功")
+    return notes
 
 
 # ---------- 預覽圖：縮略圖和嵌入對象的預覽（上面畫的是原文） ----------

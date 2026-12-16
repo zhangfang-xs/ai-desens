@@ -9,7 +9,7 @@ from pathlib import Path
 from ..detect.headers import category_for_header
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan, xml_visible_text
 from . import FileResult
-from .ooxml import (embedded_note, is_encrypted_office, mask_text_nodes, read_parts, restore_office,
+from .ooxml import (embedded_note, is_encrypted_office, mask_embedded, mask_text_nodes, read_parts, restore_office,
                     rewrite_elements, rewrite_runs, strip_previews, write_parts)
 
 _TEXT_PARTS = re.compile(r"ppt/(slides|notesSlides|slideLayouts|slideMasters|handoutMasters|notesMasters)/[^/]+\.xml$")
@@ -50,7 +50,7 @@ def _table_forced(xml: str, kw: dict[str, list[str]]) -> dict[int, str]:
     return out
 
 
-def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = None) -> FileResult:
+def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = None, _depth: int = 0) -> FileResult:
     if is_encrypted_office(src):
         return FileResult("error", "文件設了密碼（加密的 Office 文件），不支持")
     try:
@@ -62,6 +62,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = N
     name = display_name or Path(src).name
     kw = m.ctx.header_keywords
     m.check_source("\n".join(b.decode("utf-8", "ignore") for n, b in parts.items() if n.endswith(".xml")), name)
+    emb_done, emb_leaks, emb_notes = mask_embedded(parts, m, name, _depth)
 
     def person(s: str) -> str:
         return m.text(s, name, forced="person", forced_source="field")
@@ -103,8 +104,8 @@ def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = N
     leaks = sorted({p for p, _ in leak_scan(
         [(n, xml_visible_text(b.decode("utf-8", "ignore"))) for n, b in parts.items()
          if n.endswith((".xml", ".rels", ".vml"))], m.index(), rules)})
-    return FileResult("ok", embedded_note(parts, thumbs, previews), leaks)
+    return FileResult("ok", embedded_note(parts, thumbs, previews, emb_done, emb_notes), leaks + emb_leaks)
 
 
-def restore_file(src: Path, dst: Path, r: RestoreSession) -> FileResult:
-    return restore_office(src, dst, r, run_parts=_TEXT_PARTS, run_tags=("a:p", "a:t"))
+def restore_file(src: Path, dst: Path, r: RestoreSession, _depth: int = 0) -> FileResult:
+    return restore_office(src, dst, r, run_parts=_TEXT_PARTS, run_tags=("a:p", "a:t"), _depth=_depth)
