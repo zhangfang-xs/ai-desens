@@ -6,7 +6,7 @@ import io
 import json
 from pathlib import Path
 
-from ..detect.headers import category_for_header
+from ..detect.blocks import category_at, find_blocks
 from ..codes import find_codes
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan
 from . import FileResult, write_atomic
@@ -43,16 +43,14 @@ def _forced_cells(text: str, delim: str, keywords: dict[str, list[str]]) -> list
         rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))
     except csv.Error:
         return []
-    for hi, row in enumerate(rows[:10]):
-        cols = {i: c for i, h in enumerate(row) if (c := category_for_header(h, keywords))}
-        if cols:
-            out = []
-            for r in rows[hi + 1:]:
-                for i, cat in cols.items():
-                    if i < len(r) and r[i].strip():
-                        out.append((r[i], cat))
-            return out
-    return []
+    blocks = find_blocks(((i, {str(c): v for c, v in enumerate(row) if v}) for i, row in enumerate(rows)), keywords)
+    out = []
+    for i, row in enumerate(rows):
+        for c, v in enumerate(row):
+            cat = category_at(blocks, i, str(c)) if blocks else None
+            if cat and v.strip():
+                out.append((v, cat))
+    return out
 
 
 def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:

@@ -14,7 +14,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from ..codes import find_codes
-from ..detect.headers import category_for_header
+from ..detect.blocks import category_at, find_blocks
 from ..masker import MaskSession, leak_scan
 from . import FileResult, write_atomic
 
@@ -328,14 +328,9 @@ def _fallback(book, src: Path, dst: Path, m: MaskSession) -> FileResult:
     for sh in book.sheets():
         rows: list[list[object]] = []
         raw = [[sh.cell(r, c) for c in range(sh.ncols)] for r in range(sh.nrows)]
-        forced: dict[int, str] = {}
-        header_row = -1
-        for hi, row in enumerate(raw[:10]):
-            cols = {i: c for i, cell in enumerate(row)
-                    if cell.ctype == xlrd.XL_CELL_TEXT and (c := category_for_header(cell.value, m.ctx.header_keywords))}
-            if cols:
-                forced, header_row = cols, hi
-                break
+        blocks = find_blocks(((ri, {str(ci): str(cell.value) for ci, cell in enumerate(row)
+                                    if cell.ctype == xlrd.XL_CELL_TEXT and cell.value})
+                              for ri, row in enumerate(raw)), m.ctx.header_keywords)
         for ri, row in enumerate(raw):
             out: list[object] = []
             for ci, cell in enumerate(row):
@@ -354,7 +349,7 @@ def _fallback(book, src: Path, dst: Path, m: MaskSession) -> FileResult:
                     s = str(int(v)) if float(v).is_integer() else str(v)
                 else:
                     s = str(v)
-                cat = forced.get(ci) if ri > header_row >= 0 else None
+                cat = category_at(blocks, ri, str(ci)) if blocks else None
                 ms = m.text(s, name, forced=cat) if cat else m.text(s, name)
                 if ms != s:
                     if cell.ctype == xlrd.XL_CELL_NUMBER:          # 數字格子：記下來，還原時改回數字

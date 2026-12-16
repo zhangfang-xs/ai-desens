@@ -9,6 +9,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from ..detect import plausible
+from ..detect.blocks import category_at, find_blocks
 from ..detect.headers import category_for_header, looks_like_header
 from ..codes import find_codes
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan, xml_visible_text
@@ -196,50 +197,49 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
     for sp in sheet_paths:
         cells = list(_CELL_RE.finditer(get(sp)))
         rows: dict[int, dict[str, str]] = {}
+        texts: list[tuple[int, str, str]] = []           # (行, 列, 文字)：每格只讀一次
         for c in cells:
             a = _attrs(c.group("attrs"))
             ref = _REF_RE.match(a.get("r", ""))
             if not ref:
                 continue
-            r = int(ref.group(2))
-            if len(rows) >= 30 and r not in rows:
-                break
-            rows.setdefault(r, {})[ref.group(1)] = cell_text(a, c.group("body") or "")
-        header_row, cols, kv = 0, {}, {}
-        for k, r in enumerate(sorted(rows)):
+            r, col = int(ref.group(2)), ref.group(1)
+            v = cell_text(a, c.group("body") or "")
+            rows.setdefault(r, {})[col] = v
+            texts.append((r, col, v))
+        kv: dict[str, str] = {}
+        labels: set[str] = set()
+        for r in sorted(rows)[:30]:                       # 「標籤｜值」排版只在表的開頭找
             row = rows[r]
             filled = sum(1 for v in row.values() if v)
-            heads = {}
             for col, v in row.items():
                 cat = category_for_header(v, kw) if v else None
-                if not cat:
-                    continue
                 right = row.get(_col_next(col), "")
-                if filled <= 4 and right and not looks_like_header(right, kw):
+                if cat and filled <= 4 and right and not looks_like_header(right, kw):
                     kv[f"{_col_next(col)}{r}"] = cat
-                else:
-                    heads[col] = cat
-            if heads and not header_row and k < 10:
-                header_row, cols = r, heads
-        if cols:       # 表頭下面的值大多不像這一類（如「单位」列裡是「倍」「%」）就不按整列換
-            seen: dict[str, list[bool]] = {col: [] for col in cols}
-            for c in cells:
-                a = _attrs(c.group("attrs"))
-                ref = _REF_RE.match(a.get("r", ""))
-                if ref and int(ref.group(2)) > header_row and ref.group(1) in cols:
-                    v = cell_text(a, c.group("body") or "").strip()
-                    if v:
-                        seen[ref.group(1)].append(bool(plausible(cols[ref.group(1)], v)))
-            cols = {col: cat for col, cat in cols.items()
-                    if not seen[col] or sum(seen[col]) >= len(seen[col]) / 2}
-        sheet_forced[sp] = (header_row, cols, kv)
-        if cols or kv:
+                    labels.add(f"{col}{r}")
+        blocks = find_blocks(((r, {col: v for col, v in rows[r].items() if f"{col}{r}" not in labels})
+                              for r in sorted(rows)), kw)
+        if blocks:     # 每塊表頭下面的值大多不像這一類（如「单位」列裡是「倍」「%」）就不按整列換
+            seen: dict[tuple[int, str], list[bool]] = {}
+            for r, col, v in texts:
+                for bi, blk in enumerate(blocks):
+                    if r > blk.header_row and (blk.end_row is None or r <= blk.end_row) and col in blk.cols:
+                        v = v.strip()
+                        if v:
+                            seen.setdefault((bi, col), []).append(bool(plausible(blk.cols[col], v)))
+                        break
+            for bi, blk in enumerate(blocks):
+                blk.cols = {col: cat for col, cat in blk.cols.items()
+                            if not seen.get((bi, col)) or sum(seen[(bi, col)]) >= len(seen[(bi, col)]) / 2}
+        sheet_forced[sp] = (blocks, kv)
+        if blocks or kv:
             for c in cells:
                 a = _attrs(c.group("attrs"))
                 ref = _REF_RE.match(a.get("r", ""))
                 if not ref or a.get("t") != "s":
                     continue
-                cat = kv.get(a.get("r", "")) or (cols.get(ref.group(1)) if int(ref.group(2)) > header_row else None)
+                cat = kv.get(a.get("r", "")) or category_at(blocks, int(ref.group(2)), ref.group(1))
                 v = _V_RE.search(c.group("body") or "")
                 if cat and v and v.group(1).isdigit():
                     sst_forced.setdefault(int(v.group(1)), cat)
@@ -252,7 +252,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
 
     # 4. 各工作表
     for sp in sheet_paths:
-        header_row, cols, kv = sheet_forced[sp]
+        blocks, kv = sheet_forced[sp]
 
         def cell(c: re.Match) -> str:
             body = c.group("body")
@@ -260,7 +260,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
                 return c.group(0)
             a = _attrs(c.group("attrs"))
             ref = _REF_RE.match(a.get("r", ""))
-            cat = kv.get(a.get("r", "")) or (cols.get(ref.group(1)) if ref and int(ref.group(2)) > header_row else None)
+            cat = kv.get(a.get("r", "")) or (category_at(blocks, int(ref.group(2)), ref.group(1)) if ref else None)
             t = a.get("t", "n")
             new_body = _F_RE.sub(lambda f: f.group(1) + escape(xm.formula(html.unescape(f.group(2)))) + f.group(3), body)
             if t == "inlineStr":
