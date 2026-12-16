@@ -96,9 +96,15 @@
   <tr><td>老 Excel（.xls）</td><td>轉成 .xlsx 副本，字體顏色等格式不保留。</td></tr>
   <tr><td>Word（.docx）</td><td>正文、表格、頁眉頁腳、腳註、批註、文本框、文件作者都換，格式保留。</td></tr>
   <tr><td>CSV、文本、Markdown</td><td>編碼原樣保留（GBK 還是 UTF-8）。</td></tr>
+  <tr><td>PowerPoint（.pptx）</td><td>幻燈片、備註、表格（按表頭整列換）、作者都換，格式保留。</td></tr>
+  <tr><td>老格式 .doc .ppt .rtf，WPS 的 .wps .et .dps</td><td>用本機 Office 或 WPS 先另存成新格式再脫敏，副本是 .docx / .pptx / .xlsx。電腦上沒有 Office 或 WPS、或者文件設了打開密碼時，報告會說明。</td></tr>
+  <tr><td>JSON、網頁（.html）、XML</td><td>只換內容；JSON 的鍵名、網頁的腳本和鏈接地址不動。</td></tr>
+  <tr><td>郵件（.eml）</td><td>標題、收發件人、正文、附件都換；不支持的附件去掉。Outlook 的 .msg 請先另存為 .eml。</td></tr>
   <tr><td>帶文字的 PDF</td><td>抽出文字，生成「原名.脫敏.txt」給 AI，排版保不住。</td></tr>
-  <tr><td>文件裡的縮略圖、嵌入表格的預覽圖</td><td>上面畫的是原文：副本裡縮略圖刪掉，預覽圖換成空白（打開時是個空框）。嵌入對象本身的內容這一版還沒處理，交給 AI 前請刪掉。</td></tr>
-  <tr><td>掃描件 PDF、圖片、加密的文件</td><td>第一版不支持，<strong>也不會複製進工作區</strong>，報告裡會列出來。</td></tr>
+  <tr><td>Word、Excel、PPT 裡嵌的表格或文檔</td><td>一起換、一起還原，代號和正文一致。</td></tr>
+  <tr><td>文件裡的縮略圖、嵌入表格的預覽圖</td><td>上面畫的是原文：副本裡縮略圖刪掉，預覽圖換成空白（打開時是個空框，雙擊嵌入的表格會顯示換過的內容）。</td></tr>
+  <tr><td>掃描件 PDF、圖片、加密的文件</td><td>脫敏不支持，<strong>也不會複製進工作區</strong>，報告裡會列出來。</td></tr>
+  <tr><td>AI 生成的 PDF、圖片（還原時）</td><td>沒法直接改回去：在還原結果旁邊生成「原文件名.代號對照.txt」，列出裡面的代號和原文。圖片和掃描頁用 Windows 自帶的文字識別讀，讀不準的單獨列一節；電腦沒裝中文文字識別時會提示。</td></tr>
 </table>
 
 <h2>六、安全設置</h2>

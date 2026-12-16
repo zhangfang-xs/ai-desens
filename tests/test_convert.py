@@ -47,13 +47,14 @@ def _make_doc(docx: Path, doc: Path, password: str = "") -> None:
               f"finally {{ $w.Quit() }}")
     before = _word_pids()
     for i in range(3):
-        if subprocess.run([str(PS), "-NoProfile", "-Command", script], timeout=180).returncode == 0 and doc.exists():
-            for _ in range(30):              # 等這個輔助函數自己開的 Word 退出，免得算到轉換頭上
-                if not (_word_pids() - before):
-                    return
-                time.sleep(1)
-            for pid in _word_pids() - before:
-                subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True)
+        ok = subprocess.run([str(PS), "-NoProfile", "-Command", script], timeout=180).returncode == 0 and doc.exists()
+        for _ in range(30):                  # 每次（成功或失敗）都等自己開的 Word 退出，不退就關掉
+            if not (_word_pids() - before):
+                break
+            time.sleep(1)
+        for pid in _word_pids() - before:
+            subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True)
+        if ok:
             return
         time.sleep(5)
     raise RuntimeError("用 Word 生成 .doc 失敗")
