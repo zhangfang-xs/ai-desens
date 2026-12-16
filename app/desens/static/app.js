@@ -139,6 +139,7 @@ async function pageReport(bid) {
     problems.length ? banner("warn", h("strong", {}, "有 " + problems.length + " 個文件沒有處理："),
       h("ul", {}, problems.map(f => h("li", {}, base(f.source), "：", f.result.note)))) : null,
     notes.length ? banner("info", h("ul", {}, notes.map(f => h("li", {}, base(f.source), "：", f.result.note)))) : null,
+    (r.notes || []).length ? banner("info", h("ul", {}, r.notes.map(n => h("li", {}, n)))) : null,
     r.code_like_in_source.length ? banner("warn", "這些原文件裡本來就有「[人名_001]」這種樣子的文字，還原時可能被當成代號換掉：",
       r.code_like_in_source.join("、")) : null,
     Object.keys(r.unknown_codes || {}).length ? banner("warn", h("strong", {}, "這些代號在對照表裡找不到，沒有還原："),

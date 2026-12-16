@@ -16,9 +16,10 @@ from .detect import DetectContext
 from .detect.abbrev import derive as derive_abbrev
 from .detect.guess import guess_names
 from .detect.names import default_allowlist
-from .detect.ollama import make_client
+from .detect.ollama import Budget, make_client, model_suggest, ping
 from .formats import FileResult, handler_for, textfile
 from .masker import LeakIndex, MaskSession, Replacement, RestoreSession, xml_visible_text
+from .normalize import normalize
 from .paths import app_data_dir, synced_folder_name
 from .settings import Settings
 from .vault import Vault
@@ -49,6 +50,7 @@ class BatchReport:
     synced_warning: str | None = None
     inputs: list[str] = field(default_factory=list)
     suggestions: list[list[str]] = field(default_factory=list)   # 可能漏掉的 [原文, 類別, 文件, 來源 model|guess]
+    notes: list[str] = field(default_factory=list)               # 整批的說明（如小模型只查了一部分）
 
 
 # ---------- 報告存取（含原文，DPAPI 加密） ----------
@@ -321,6 +323,60 @@ def _add_guesses(entries: list[FileEntry], m: MaskSession) -> None:
                 m.suggestions.append((w, "person", name, "guess"))
 
 
+_MODEL_SUFFIXES = {".docx", ".txt", ".md", ".pdf"}       # 小模型只查正文類文件，不查表格
+_DOCX_TEXT = re.compile(r"word/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$")
+
+
+def source_text(path: Path) -> str:
+    """原文件的正文文字（給本機小模型看）。"""
+    try:
+        suf = path.suffix.lower()
+        if suf == ".docx":
+            with zipfile.ZipFile(path) as z:
+                return "\n".join(xml_visible_text(z.read(n).decode("utf-8", "ignore")) for n in z.namelist()
+                                 if _DOCX_TEXT.match(n))
+        if suf == ".pdf":
+            from pypdf import PdfReader
+            return "\n".join((pg.extract_text() or "") for pg in PdfReader(str(path)).pages)
+        return textfile.decode(path.read_bytes())[0]
+    except Exception:  # noqa: BLE001 — 讀不了就不查
+        return ""
+
+
+def _model_pass(entries: list[FileEntry], m: MaskSession, s: Settings) -> list[str]:
+    """文件都處理完以後，正文類文件分塊問本機小模型；結果只進「可能漏掉的」。返回要寫進報告的說明。"""
+    if m.ctx.ollama is None:
+        return []
+    todo = [e for e in entries if e.result.status == "ok" and Path(e.source).suffix.lower() in _MODEL_SUFFIXES]
+    if not todo:
+        return []
+    if not ping(s.ollama_url):
+        return ["連不上本機小模型（Ollama 沒開？），這批沒有用它檢查"]
+    notes: list[str] = []
+    budget, seen = Budget(), set()
+    have = {(x[0], x[2]) for x in m.suggestions}
+    replaced = {normalize(o) for o in m.originals()}
+    for i, e in enumerate(todo):
+        name = Path(e.source).name
+        if budget.exhausted():
+            notes.append(f"本機小模型檢查時間到了，還有 {len(todo) - i} 個文件沒有檢查")
+            break
+        text = source_text(Path(e.source))
+        if not text.strip():
+            continue
+        budget.start_file()
+        hits, frac = model_suggest(text, m.ctx.ollama, budget, seen)
+        for h in hits:
+            n = normalize(h.text)
+            if (h.category in m.ctx.enabled and n not in m.ctx.allow and n not in m.ctx.names and n not in replaced
+                    and (h.text, name) not in have):
+                have.add((h.text, name))
+                m.suggestions.append((h.text, h.category, name, "model"))
+        if frac < 1:
+            notes.append(f"{name}：本機小模型只檢查了前 {int(frac * 100)}%（時間到了）")
+    return notes
+
+
 def _output_text(path: Path) -> str:
     """副本裡人能看到的文字（判斷要不要重做用）。"""
     try:
@@ -396,10 +452,11 @@ def mask_paths(paths: list[Path], vault: Vault, s: Settings, now: datetime) -> B
     m = MaskSession(vault, build_context(vault, s), s.label_style)
     entries = _run_mask(_expand(paths), out_dir, m)
     _add_guesses(entries, m)
+    notes = _model_pass(entries, m, s)
     vault.save()
     r = BatchReport(bid, "mask", now.isoformat(timespec="seconds"), str(out_dir), entries, m.replacements(),
                     {}, m.code_like_in_source, synced_folder_name(ws), [str(p) for p in paths],
-                    [list(x) for x in m.suggestions])
+                    [list(x) for x in m.suggestions], notes)
     save_report(r, vault)
     log.info("mask batch=%s files=%d ok=%d replacements=%d", bid, len(entries),
              sum(e.result.status == "ok" for e in entries), len(r.replacements))
@@ -419,6 +476,7 @@ def regenerate(batch_id: str, uncheck: list[str], add: list[tuple[str, str]], va
     planned = {e.source: e.output for e in old.files if e.output}
     entries = _run_mask(_expand([Path(p) for p in old.inputs]), out_dir, m, planned)
     _add_guesses(entries, m)
+    notes = _model_pass(entries, m, s)
     new_outputs = {e.output for e in entries if e.output}
     kept: set[str] = set()
     for e in old.files:              # 改名後舊副本作廢，刪掉（只刪我們自己生成的）
@@ -434,7 +492,7 @@ def regenerate(batch_id: str, uncheck: list[str], add: list[tuple[str, str]], va
     r = BatchReport(batch_id, "mask", old.created, str(out_dir), entries,
                     _with_kept_rows(m.replacements(), old.replacements, kept), {},
                     m.code_like_in_source, synced_folder_name(Path(s.workspace)), old.inputs,
-                    [list(x) for x in m.suggestions])
+                    [list(x) for x in m.suggestions], notes)
     save_report(r, vault)
     log.info("regenerate batch=%s files=%d", batch_id, len(entries))
     return r

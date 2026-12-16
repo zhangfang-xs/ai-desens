@@ -82,8 +82,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
         if _TEXT_PARTS.match(n):
             forced = _table_forced(xml, kw)
             xml = rewrite_runs(xml, "w:p", "w:t",
-                               lambda s, pos: m.edits(s, name, forced=forced.get(pos), check_source=False,
-                                                               use_model=True))
+                               lambda s, pos: m.edits(s, name, forced=forced.get(pos), check_source=False))
             xml = rewrite_elements(xml, "w:delText", text)      # 修訂裡刪掉的文字
             xml = rewrite_elements(xml, "w:instrText", text)    # 域代碼（超鏈接、郵件地址）
         elif low.endswith(".rels"):

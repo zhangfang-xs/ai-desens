@@ -66,7 +66,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
         for value, cat in _forced_cells(text, "\t" if ext == ".tsv" else ",", m.ctx.header_keywords):
             m.learn(value, name, forced=cat)
         text = m.literal(text, name, csv=True)
-    masked = m.text(text, name, check_source=False, use_model=not is_csv)
+    masked = m.text(text, name, check_source=False)
     masked = m.literal(masked, name, csv=is_csv)     # 兜底：本批已換過的原文（別的文件裡認出的名字）也換掉
     try:
         data = encode(masked, enc, bom)
