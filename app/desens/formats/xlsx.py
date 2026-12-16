@@ -14,7 +14,7 @@ from ..codes import find_codes
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan, xml_visible_text
 from . import FileResult
 from .ooxml import (embedded_note, is_encrypted_office, mask_text_nodes, read_parts, restore_office, rewrite_attr,
-                    rewrite_elements, rewrite_text_groups, write_parts)
+                    rewrite_elements, rewrite_text_groups, strip_previews, write_parts)
 
 _CELL_RE = re.compile(r"<c(?=[\s>/])(?P<attrs>[^>]*?)(?:/>|>(?P<body>.*?)</c>)", re.S)
 _ATTR_RE = re.compile(r'(\w+(?::\w+)?)="([^"]*)"')
@@ -346,12 +346,14 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
         if n.endswith((".xml", ".rels", ".vml")):
             put(n, _literal_outside_protected(get(n), m, name))
 
+    infos, thumbs, previews = strip_previews(infos, parts)
     write_parts(dst, infos, parts)
     rules = LEAK_RULES & m.ctx.enabled
     leaks = sorted({p for p, _ in leak_scan(
         [(n, xml_visible_text(b.decode("utf-8", "ignore"))) for n, b in parts.items()
          if n.endswith((".xml", ".rels", ".vml"))], m.index(), rules)})
-    notes = xm.notes + ([embedded_note(parts)] if embedded_note(parts) else [])
+    emb = embedded_note(parts, thumbs, previews)
+    notes = xm.notes + ([emb] if emb else [])
     return FileResult("ok", "；".join(notes), leaks)
 
 
