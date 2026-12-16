@@ -10,7 +10,7 @@ from ..detect.headers import category_for_header
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan, xml_visible_text
 from . import FileResult
 from .ooxml import (embedded_note, is_encrypted_office, mask_text_nodes, read_parts, restore_office,
-                    rewrite_attr, rewrite_elements, rewrite_runs, write_parts)
+                    rewrite_attr, rewrite_elements, rewrite_runs, strip_previews, write_parts)
 
 _TEXT_PARTS = re.compile(r"word/(document|header\d*|footer\d*|footnotes|endnotes|comments|glossary/document)\.xml$")
 _TBL_TAG = re.compile(r"<w:tbl(?=[\s>])[^>]*>|</w:tbl>")
@@ -82,8 +82,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
         if _TEXT_PARTS.match(n):
             forced = _table_forced(xml, kw)
             xml = rewrite_runs(xml, "w:p", "w:t",
-                               lambda s, pos: m.edits(s, name, forced=forced.get(pos), check_source=False,
-                                                               use_model=True))
+                               lambda s, pos: m.edits(s, name, forced=forced.get(pos), check_source=False))
             xml = rewrite_elements(xml, "w:delText", text)      # 修訂裡刪掉的文字
             xml = rewrite_elements(xml, "w:instrText", text)    # 域代碼（超鏈接、郵件地址）
         elif low.endswith(".rels"):
@@ -106,12 +105,13 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
         if n.endswith((".xml", ".rels", ".vml")):
             parts[n] = m.literal_xml(parts[n].decode("utf-8"), name).encode("utf-8")
 
+    infos, thumbs, previews = strip_previews(infos, parts)
     write_parts(dst, infos, parts)
     rules = LEAK_RULES & m.ctx.enabled
     leaks = sorted({p for p, _ in leak_scan(
         [(n, xml_visible_text(b.decode("utf-8", "ignore"))) for n, b in parts.items()
          if n.endswith((".xml", ".rels", ".vml"))], m.index(), rules)})
-    return FileResult("ok", embedded_note(parts), leaks)
+    return FileResult("ok", embedded_note(parts, thumbs, previews), leaks)
 
 
 def restore_file(src: Path, dst: Path, r: RestoreSession) -> FileResult:

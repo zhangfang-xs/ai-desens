@@ -73,7 +73,7 @@ class MaskSession:
         self._index: LeakIndex | None = None
         self._cache: dict[tuple, list] = {}
         self.code_like_in_source: list[str] = []
-        self.suggestions: list[tuple[str, str, str]] = []     # 小模型的建議：(原文, 類別, 文件)，不替換
+        self.suggestions: list[tuple[str, str, str, str]] = []   # 可能漏掉的：(原文, 類別, 文件, 來源 model|guess)，不替換
         self.learned: list[str] = []      # 本會話先後學到的詞（換過的原文、推出的簡稱），判斷早處理的文件要不要重做
 
     def _record(self, original: str, category: str, sure: bool, code: str, file: str, count: bool = True) -> None:
@@ -103,21 +103,13 @@ class MaskSession:
         if s and file not in self.code_like_in_source and find_codes(s):
             self.code_like_in_source.append(file)
 
-    def _detect(self, s: str, file: str, forced: str | None, forced_source: str, use_model: bool) -> list:
-        if use_model and self.ctx.ollama is not None and not forced:
-            sugg: list = []
-            hits = detect(s, self.ctx, forced, forced_source, suggestions=sugg)
-            for h in sugg:
-                item = (h.text, h.category, file)
-                if item not in self.suggestions:
-                    self.suggestions.append(item)
-        else:
-            key = (s, forced, forced_source, self.ctx.abbrev_version)
-            hits = self._cache.get(key)
-            if hits is None:
-                hits = detect(s, self.ctx, forced, forced_source)
-                if len(self._cache) < 200_000:
-                    self._cache[key] = hits
+    def _detect(self, s: str, file: str, forced: str | None, forced_source: str) -> list:
+        key = (s, forced, forced_source, self.ctx.abbrev_version)
+        hits = self._cache.get(key)
+        if hits is None:
+            hits = detect(s, self.ctx, forced, forced_source)
+            if len(self._cache) < 200_000:
+                self._cache[key] = hits
         return hits
 
     def _learn_abbrevs(self, hits) -> bool:
@@ -139,17 +131,16 @@ class MaskSession:
         return self.vault.code_for(h.category, h.text, self.style, sure=sure)
 
     def edits(self, s: str, file: str, forced: str | None = None, forced_source: str = "header",
-              bare: bool = False, check_source: bool = True, use_model: bool = False,
-              count: bool = True) -> list[tuple[int, int, str]]:
+              bare: bool = False, check_source: bool = True, count: bool = True) -> list[tuple[int, int, str]]:
         """識別 s 裡要換的地方，返回 [(開始, 結束, 代號)]（按位置排序），並記入報告。
         count=False：只認詞、給代號，不計次數（真正替換時再計，免得同一處算兩次）。"""
         if not s:
             return []
         if check_source:
             self.check_source(s, file)
-        hits = self._detect(s, file, forced, forced_source, use_model)
+        hits = self._detect(s, file, forced, forced_source)
         if self._learn_abbrevs(hits) and not forced:   # 同一段裡全稱後面的簡稱也要換：帶上新簡稱再認一遍
-            hits = self._detect(s, file, forced, forced_source, False)
+            hits = self._detect(s, file, forced, forced_source)
         out = []
         for h in hits:
             sure = h.sure and h.source != "model"     # 拿不準的只換這一次，不升級成名單
@@ -159,13 +150,12 @@ class MaskSession:
         return out
 
     def _apply(self, s: str, file: str, forced: str | None, forced_source: str, bare: bool,
-               check_source: bool = True, use_model: bool = False) -> str:
-        return apply_edits(s, self.edits(s, file, forced, forced_source, bare, check_source, use_model))
+               check_source: bool = True) -> str:
+        return apply_edits(s, self.edits(s, file, forced, forced_source, bare, check_source))
 
     def text(self, s: str, file: str, forced: str | None = None, forced_source: str = "header",
-             check_source: bool = True, use_model: bool = False) -> str:
-        """use_model=True 時（正文類文件）才問本機小模型，結果只進 suggestions。"""
-        return self._apply(s, file, forced, forced_source, False, check_source, use_model)
+             check_source: bool = True) -> str:
+        return self._apply(s, file, forced, forced_source, False, check_source)
 
     def learn(self, s: str, file: str, forced: str | None = None, forced_source: str = "header") -> None:
         """只認詞、給代號（後面的字面兜底會真正替換並計數）。CSV 的姓名列等用。"""

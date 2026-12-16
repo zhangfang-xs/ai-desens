@@ -229,10 +229,97 @@ def restore_office(src: Path, dst: Path, r, run_parts: "re.Pattern | None" = Non
     return FileResult("ok", "；".join(notes))
 
 
-def embedded_note(parts: dict[str, bytes]) -> str:
+def embedded_note(parts: dict[str, bytes], thumbs: int = 0, previews: int = 0) -> str:
+    notes = []
     if any("/embeddings/" in n or n.lower().endswith(".bin") for n in parts):
-        return "文件裡有嵌入的對象（如圖表數據、OLE 對象、宏），工具沒有檢查裡面的內容；交給 AI 前請確認，或先刪掉這些對象"
-    return ""
+        notes.append("文件裡有嵌入的對象（如圖表數據、OLE 對象、宏），工具沒有檢查裡面的內容；交給 AI 前請確認，或先刪掉這些對象")
+    if thumbs:
+        notes.append("已刪掉文件自帶的縮略圖（上面是原文）")
+    if previews:
+        notes.append(f"{previews} 張預覽圖或矢量圖片已換成空白（上面畫的是原文，副本裡這些位置會是空框）；"
+                     "注意嵌入對象本身的內容還是原文，交給 AI 前請刪掉這些對象")
+    return "；".join(notes)
+
+
+# ---------- 預覽圖：縮略圖和嵌入對象的預覽（上面畫的是原文） ----------
+_BLANK_DIR = Path(__file__).resolve().parent.parent / "data" / "blank"
+_BLANK_EXT = {".emf": "blank.emf", ".wmf": "blank.wmf", ".png": "blank.png", ".jpg": "blank.jpeg",
+              ".jpeg": "blank.jpeg"}
+_REL_RE = re.compile(r"<Relationship\b[^>]*/>", re.S)
+_ATTR_RE = re.compile(r'([\w:]+)="([^"]*)"')
+# 嵌入對象元素：Word 的 w:object、PPT 的 p:oleObj（預覽在同一個 graphicFrame 裡）、Excel 的 oleObject/objectPr
+_OLE_BLOCKS = re.compile(r"<w:object\b.*?</w:object>|<p:graphicFrame\b(?:(?!</p:graphicFrame>).)*?<p:oleObj\b.*?"
+                         r"</p:graphicFrame>|<oleObject\b.*?(?:/>|</oleObject>)", re.S)
+_RID_REFS = re.compile(r'\br:(?:id|embed|pict)="([^"]+)"')
+
+
+def _rels_of(part: str) -> str:
+    d, _, f = part.rpartition("/")
+    return f"{d}/_rels/{f}.rels" if d else f"_rels/{f}.rels"
+
+
+def _resolve(part: str, target: str) -> str:
+    if target.startswith("/"):
+        return target.lstrip("/")
+    base = part.rpartition("/")[0].split("/") if "/" in part else []
+    for seg in target.split("/"):
+        if seg == "..":
+            if base:
+                base.pop()
+        elif seg and seg != ".":
+            base.append(seg)
+    return "/".join(base)
+
+
+def _rel_targets(parts: dict[str, bytes], part: str) -> dict[str, str]:
+    raw = parts.get(_rels_of(part))
+    if not raw:
+        return {}
+    out = {}
+    for m in _REL_RE.finditer(raw.decode("utf-8", "ignore")):
+        a = dict(_ATTR_RE.findall(m.group()))
+        if a.get("TargetMode") != "External" and "Id" in a and "Target" in a:
+            out[a["Id"]] = _resolve(part, a["Target"])
+    return out
+
+
+def preview_targets(parts: dict[str, bytes]) -> set[str]:
+    """要換成空白的預覽圖：所有 media 裡的 EMF/WMF（Office 只拿它們畫對象預覽），加上嵌入對象元素引用的圖片。"""
+    out = {n for n in parts if "/media/" in n and n.lower().endswith((".emf", ".wmf"))}
+    for n, b in parts.items():
+        if not n.endswith(".xml") or "_rels/" in n:
+            continue
+        xml = b.decode("utf-8", "ignore")
+        if "OLEObject" not in xml and "oleObj" not in xml and "oleObject" not in xml:
+            continue
+        rels = _rel_targets(parts, n)
+        for blk in _OLE_BLOCKS.finditer(xml):
+            for rid in _RID_REFS.findall(blk.group()):
+                t = rels.get(rid)
+                if t in parts and Path(t).suffix.lower() in _BLANK_EXT:
+                    out.add(t)
+    return out
+
+
+def strip_previews(infos: list[zipfile.ZipInfo], parts: dict[str, bytes]) -> tuple[list[zipfile.ZipInfo], int, int]:
+    """刪掉縮略圖（連同對它的引用），嵌入對象的預覽圖換成同格式的空白圖。就地改 parts。"""
+    thumbs = [n for n in parts if n.lower().startswith("docprops/thumbnail")]
+    for n in thumbs:
+        del parts[n]
+        for meta in ("_rels/.rels", "[Content_Types].xml"):
+            if meta in parts:
+                xml = parts[meta].decode("utf-8")
+                xml = re.sub(r'<(?:Relationship|Override)\b[^>]*(?:Target|PartName)="/?' + re.escape(n) + r'"[^>]*/>',
+                             "", xml)
+                parts[meta] = xml.encode("utf-8")
+    infos = [i for i in infos if i.filename in parts]
+    previews = 0
+    for n in sorted(preview_targets(parts)):
+        blank = (_BLANK_DIR / _BLANK_EXT[Path(n).suffix.lower()]).read_bytes()
+        if parts[n] != blank:
+            parts[n] = blank
+            previews += 1
+    return infos, len(thumbs), previews
 
 
 _TEXT_NODE = re.compile(r">([^<]+)<")

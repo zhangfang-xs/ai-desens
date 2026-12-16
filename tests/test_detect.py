@@ -93,21 +93,12 @@ def test_ollama_failure_is_silent():
     assert make_client("http://127.0.0.1:9", "x", timeout=0.5)("张三" * 20) == []
 
 
-def test_model_hits_only_suggested_and_only_long_text():
+def test_detect_never_calls_model():
+    """1.1.0 起識別時不調小模型（文件處理完由 batch 分塊調用，見 test_ollama_v11）。"""
     calls = []
-
-    def fake(t):
-        calls.append(t)
-        i = t.find("某某")
-        return [Hit(i, i + 2, "person", "某某", "model", True)] if i >= 0 else []
-    c = ctx(ollama=fake)
-    sugg = []
-    assert detect("某某来了", c, suggestions=sugg) == [] and calls == []        # 太短不調模型
+    c = ctx(ollama=lambda t: calls.append(t) or [])
     long = "今天开会的时候某某来了，大家讨论了下季度的预算安排"
-    assert [h for h in detect(long, c, suggestions=sugg) if h.source == "model"] == []   # 不直接換
-    assert [h.text for h in sugg] == ["某某"] and not sugg[0].sure
-    detect(long, c)                                                             # 不給 suggestions 就不調模型
-    assert len(calls) == 1
+    assert [h for h in detect(long, c) if h.source == "model"] == [] and calls == []
 
 
 def _people(t):

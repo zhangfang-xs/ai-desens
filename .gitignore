@@ -17,3 +17,4 @@ sandbox/
 *.tmp
 @AutomationLog.txt
 docs/superpowers/
+.superpowers/

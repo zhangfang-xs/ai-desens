@@ -2,8 +2,10 @@
 // AI 脫敏助手 小窗口。所有文字都用 textContent 放進頁面，不拼 HTML。
 
 const CAT = { person: "人名", company: "公司/機構", mobile: "手機", phone: "座機", idcard: "身份證",
-  account: "銀行卡/賬號", uscc: "統一社會信用代碼", email: "郵箱", address: "詳細地址", date: "日期" };
-const NAME_CATS = ["person", "company", "address", "mobile", "phone", "idcard", "account", "uscc", "email"];
+  account: "銀行卡/賬號", uscc: "統一社會信用代碼", email: "郵箱", address: "詳細地址", date: "日期",
+  passport: "護照", permit: "港澳台通行證", plate: "車牌", im: "微信/QQ" };
+const NAME_CATS = ["person", "company", "address", "mobile", "phone", "idcard", "account", "uscc", "email",
+  "passport", "permit", "plate", "im"];
 const main = document.getElementById("main");
 let STATUS = null;
 
@@ -137,6 +139,7 @@ async function pageReport(bid) {
     problems.length ? banner("warn", h("strong", {}, "有 " + problems.length + " 個文件沒有處理："),
       h("ul", {}, problems.map(f => h("li", {}, base(f.source), "：", f.result.note)))) : null,
     notes.length ? banner("info", h("ul", {}, notes.map(f => h("li", {}, base(f.source), "：", f.result.note)))) : null,
+    (r.notes || []).length ? banner("info", h("ul", {}, r.notes.map(n => h("li", {}, n)))) : null,
     r.code_like_in_source.length ? banner("warn", "這些原文件裡本來就有「[人名_001]」這種樣子的文字，還原時可能被當成代號換掉：",
       r.code_like_in_source.join("、")) : null,
     Object.keys(r.unknown_codes || {}).length ? banner("warn", h("strong", {}, "這些代號在對照表裡找不到，沒有還原："),
@@ -148,16 +151,19 @@ async function pageReport(bid) {
       h("span", { class: "muted" }, isMask ? "副本在：" : "還原結果在："), h("span", { class: "path" }, r.out_dir),
       h("button", { onclick: () => api("POST", "open", { batch_id: r.batch_id }) }, "打開文件夾")),
       h("div", { class: "small muted" }, "共 " + r.files.length + " 個文件，" +
-        r.files.filter(f => f.result.status === "ok").length + " 個成功。黃底是拿不準的，請確認；不該換的取消勾選。")),
+        r.files.filter(f => f.result.status === "ok").length + " 個成功。黃底是拿不準的，請確認；不該換的取消勾選。"),
+      isMask && !leaks.length ? h("div", { class: "small muted" },
+        "已認出的詞都換掉了；沒認出的不在此列" + ((r.suggestions || []).length ? "，請看下面「可能漏掉的」。" : "。")) : null),
     isMask ? panel("替換清單", tables.length ? tables : h("p", { class: "muted" }, "這次沒有找到要換的內容。")) : null,
-    isMask && (r.suggestions || []).length ? panel("本機小模型的建議（沒有替換）",
-      h("p", { class: "small muted" }, "小模型覺得這些可能是人名或公司名，但沒有替換。確實要換的勾上，再按下面的「重新生成」。"),
+    isMask && (r.suggestions || []).length ? panel("可能漏掉的（沒有替換）",
+      h("p", { class: "small muted" }, "工具或本機小模型覺得這些可能是名字，但沒有替換。確實要換的勾上，再按下面的「重新生成」；不是的不用管。"),
       h("table", {}, h("tbody", {}, r.suggestions.map(sg => h("tr", { class: "unsure" },
         h("td", {}, h("input", { type: "checkbox", onchange: e => {
           const i = adds.findIndex(a => a[0] === sg[0] && a[1] === sg[1]);
           if (e.target.checked && i < 0) adds.push([sg[0], sg[1]]);
           if (!e.target.checked && i >= 0) adds.splice(i, 1); } })),
-        h("td", {}, sg[0]), h("td", {}, CAT[sg[1]] || sg[1]), h("td", { class: "small muted" }, sg[2])))))) : null,
+        h("td", {}, sg[0]), h("td", {}, CAT[sg[1]] || sg[1]), h("td", { class: "small muted" }, sg[2]),
+        h("td", { class: "small muted" }, sg[3] === "guess" ? "猜測" : "小模型")))))) : null,
     isMask ? panel("補充漏掉的",
       h("div", { class: "row" }, addText, addCat, h("button", { onclick: () => {
         const t = addText.value.trim(); if (!t) return;

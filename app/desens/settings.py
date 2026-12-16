@@ -11,6 +11,8 @@ from .paths import app_data_dir, default_workspace
 from .types import CATEGORIES
 
 _KW_FILE = Path(__file__).with_name("data") / "header_keywords.json"
+# 1.1.0 以前就有的類別（舊 settings.json 沒有 known_categories 時按這個算）
+_PRE_V11 = ("person", "company", "mobile", "phone", "idcard", "account", "uscc", "email", "address")
 
 
 def _default_keywords() -> dict[str, list[str]]:
@@ -32,6 +34,7 @@ class Settings:
     header_keywords: dict[str, list[str]] = field(default_factory=_default_keywords)
     tips_seen: bool = False
     backup_reminded: bool = False
+    known_categories: list[str] = field(default_factory=lambda: list(CATEGORIES))   # 用戶見過的類別（升級時新類別默認打開）
 
 
 def _file() -> Path:
@@ -47,6 +50,11 @@ def load() -> Settings:
     for k, v in d.items():
         if hasattr(s, k):
             setattr(s, k, set(v) if k == "enabled" else v)
+    known = set(d.get("known_categories") or _PRE_V11)
+    s.enabled |= {c for c in CATEGORIES if c not in known}     # 新版本加的類別默認打開；用戶關掉過的保持關
+    s.known_categories = list(CATEGORIES)
+    for cat, words in _default_keywords().items():              # 新類別的表頭詞補上；用戶改過的類別不動
+        s.header_keywords.setdefault(cat, words)
     return s
 
 

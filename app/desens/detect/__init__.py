@@ -119,6 +119,20 @@ def _forced(text: str, ctx: DetectContext, forced: str, forced_source: str) -> l
         return [Hit(start, start + len(s), forced, s, forced_source, True)]
     # 號碼類：要像樣的號碼才整格換；不像就交給規則（規則找不到就不換）
     digits = re.sub(r"\D", "", s)
+    if forced == "idcard":
+        v = re.sub(r"\s", "", s)
+        if rules.idcard_ok(v) and (len(v) == 18 or rules.region_ok(v)):
+            return [Hit(start, start + len(s), forced, s, forced_source, True)]
+        return None
+    v = re.sub(r"\s", "", s)
+    if forced in ("passport", "permit"):
+        ok = re.fullmatch(r"[A-Za-z0-9]{8,11}", v) and re.search(r"\d", v)
+        return [Hit(start, start + len(s), forced, s, forced_source, True)] if ok else None
+    if forced == "plate":
+        return [Hit(start, start + len(s), forced, s, forced_source, True)] if rules.PLATE_RE.fullmatch(s) else None
+    if forced == "im":
+        # 整列只認字母開頭的賬號：「微信」「QQ」列在財務表裡常是收款渠道的金額，純數字不整列換
+        return [Hit(start, start + len(s), forced, s, forced_source, True)] if rules.IM_ID_RE.fullmatch(v) else None
     if forced == "account" and _ACCOUNTISH.fullmatch(s) and 12 <= len(digits) <= 22:
         return [Hit(start, start + len(s), forced, s, forced_source, True)]
     if forced == "phone" and _PHONEISH.fullmatch(s) and 7 <= len(digits) <= 16:
@@ -126,9 +140,8 @@ def _forced(text: str, ctx: DetectContext, forced: str, forced_source: str) -> l
     return None
 
 
-def detect(text: str, ctx: DetectContext, forced: str | None = None, forced_source: str = "header",
-           suggestions: list[Hit] | None = None) -> list[Hit]:
-    """返回要換的命中。給了 suggestions 列表時才調本機小模型；模型的結果只放進 suggestions（只提示、不替換）。"""
+def detect(text: str, ctx: DetectContext, forced: str | None = None, forced_source: str = "header") -> list[Hit]:
+    """返回要換的命中。本機小模型不在這裡調（文件處理完以後由 batch 分塊調用，只提示）。"""
     if not text:
         return []
     if forced:
@@ -148,11 +161,6 @@ def detect(text: str, ctx: DetectContext, forced: str | None = None, forced_sour
                      for h in _names.list_hits(text, norm, nmap, ctx.abbrev_trie(), {"company"})]
     if "person" in ctx.enabled:
         hits += _names.context_hits(text, norm, nmap)
-    model: list[Hit] = []
-    if suggestions is not None and ctx.ollama is not None and len(text) >= 20:
-        for h in ctx.ollama(text):
-            if h.category in ctx.enabled and 0 <= h.start < h.end <= len(text):
-                model.append(Hit(h.start, h.end, h.category, text[h.start:h.end], "model", False))
 
     if ctx.allow:
         spans = [(nmap[a], nmap[b - 1] + 1) for a, b, _ in ctx.allow_trie().scan(norm)]
@@ -161,11 +169,7 @@ def detect(text: str, ctx: DetectContext, forced: str | None = None, forced_sour
 
     hits.sort(key=lambda h: (-(h.end - h.start), _PRIORITY.get(h.source, 9), h.start))
     iv = Intervals()
-    chosen = select_non_overlapping(hits, iv)
-    if model:
-        suggestions += [h for h in model if normalize(h.text) not in ctx.allow
-                        and normalize(h.text) not in ctx.names and iv.add(h.start, h.end)]
-    return chosen
+    return select_non_overlapping(hits, iv)
 
 
 def select_non_overlapping(hits: list[Hit], taken: "Intervals | None" = None) -> list[Hit]:
