@@ -7,8 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to build (no release is published from a manual run)"
+        description: "Version to build, e.g. 1.0.2"
         required: true
+      publish:
+        description: "Upload the package to the existing release v<version>"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -58,12 +62,25 @@ jobs:
           path: dist/*.zip
 
       - name: Publish release
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event.inputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
         run: |
+          tag="v$V"
           cd dist
-          sha256sum *.zip > SHA256SUMS.txt
-          notes=$(awk '/^## /{n++} n==1' ../CHANGELOG.md | tail -n +2)
-          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --title "AI 脱敏助手 ${{ steps.v.outputs.version }}" --notes "$notes"
+          # GitHub 會把中文文件名改壞（變成 AI.-1.0.2.zip）：下載文件用英文名，頁面上顯示中文名
+          asset="AI-Desens-$V.zip"
+          cp "AI脫敏助手-$V.zip" "$asset"
+          sha256sum "$asset" > SHA256SUMS.txt
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$asset#AI脫敏助手-$V.zip" SHA256SUMS.txt --clobber
+          else
+            notes=$(awk '/^## /{n++} n==1' ../CHANGELOG.md | tail -n +2)
+            gh release create "$tag" "$asset#AI脫敏助手-$V.zip" SHA256SUMS.txt --title "AI 脱敏助手 $V" --notes "$notes"
+          fi
+          # 去掉舊的、名字被改壞的文件
+          gh release view "$tag" --json assets -q '.assets[].name' | while read -r n; do
+            case "$n" in "$asset"|SHA256SUMS.txt) ;; *) gh release delete-asset "$tag" "$n" --yes ;; esac
+          done

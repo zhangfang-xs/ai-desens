@@ -35,7 +35,7 @@ Restore: the Office formats above plus `.pptx`, and text formats such as `.json`
 
 ## Install
 
-Download `AI脫敏助手-<version>.zip` from [Releases](../../releases), unzip it somewhere permanent and run `安裝.cmd` (no admin rights needed). The package contains only the official embeddable Python, this project's `.py`/web files, and two pure-Python libraries (xlrd, pypdf) — no custom binaries, so it runs with Smart App Control on.
+Download `AI-Desens-<version>.zip` from [Releases](../../releases), unzip it somewhere permanent and run `安裝.cmd` (no admin rights needed). The package contains only the official embeddable Python, this project's `.py`/web files, and two pure-Python libraries (xlrd, pypdf) — no custom binaries, so it runs with Smart App Control on.
 
 ## Develop
 
