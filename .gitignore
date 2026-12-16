@@ -7,7 +7,7 @@ vendor/
 dist/
 *.zip
 # 內部開發記錄（含本機路徑和個人決定），不進倉庫
-docs/2026-12-04-*.md
+docs/20[0-9][0-9]-*.md
 docs/驗收/
 sandbox/
 # 隱私詞清單：只在本機，用來檢查倉庫裡沒有私人信息
@@ -16,3 +16,4 @@ sandbox/
 *.bak
 *.tmp
 @AutomationLog.txt
+docs/superpowers/
