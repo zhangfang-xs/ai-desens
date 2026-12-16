@@ -73,7 +73,7 @@ class MaskSession:
         self._index: LeakIndex | None = None
         self._cache: dict[tuple, list] = {}
         self.code_like_in_source: list[str] = []
-        self.suggestions: list[tuple[str, str, str]] = []     # 小模型的建議：(原文, 類別, 文件)，不替換
+        self.suggestions: list[tuple[str, str, str, str]] = []   # 可能漏掉的：(原文, 類別, 文件, 來源 model|guess)，不替換
         self.learned: list[str] = []      # 本會話先後學到的詞（換過的原文、推出的簡稱），判斷早處理的文件要不要重做
 
     def _record(self, original: str, category: str, sure: bool, code: str, file: str, count: bool = True) -> None:
@@ -108,7 +108,7 @@ class MaskSession:
             sugg: list = []
             hits = detect(s, self.ctx, forced, forced_source, suggestions=sugg)
             for h in sugg:
-                item = (h.text, h.category, file)
+                item = (h.text, h.category, file, "model")
                 if item not in self.suggestions:
                     self.suggestions.append(item)
         else:

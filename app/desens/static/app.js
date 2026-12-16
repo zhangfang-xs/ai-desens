@@ -150,16 +150,19 @@ async function pageReport(bid) {
       h("span", { class: "muted" }, isMask ? "副本在：" : "還原結果在："), h("span", { class: "path" }, r.out_dir),
       h("button", { onclick: () => api("POST", "open", { batch_id: r.batch_id }) }, "打開文件夾")),
       h("div", { class: "small muted" }, "共 " + r.files.length + " 個文件，" +
-        r.files.filter(f => f.result.status === "ok").length + " 個成功。黃底是拿不準的，請確認；不該換的取消勾選。")),
+        r.files.filter(f => f.result.status === "ok").length + " 個成功。黃底是拿不準的，請確認；不該換的取消勾選。"),
+      isMask && !leaks.length ? h("div", { class: "small muted" },
+        "已認出的詞都換掉了；沒認出的不在此列" + ((r.suggestions || []).length ? "，請看下面「可能漏掉的」。" : "。")) : null),
     isMask ? panel("替換清單", tables.length ? tables : h("p", { class: "muted" }, "這次沒有找到要換的內容。")) : null,
-    isMask && (r.suggestions || []).length ? panel("本機小模型的建議（沒有替換）",
-      h("p", { class: "small muted" }, "小模型覺得這些可能是人名或公司名，但沒有替換。確實要換的勾上，再按下面的「重新生成」。"),
+    isMask && (r.suggestions || []).length ? panel("可能漏掉的（沒有替換）",
+      h("p", { class: "small muted" }, "工具或本機小模型覺得這些可能是名字，但沒有替換。確實要換的勾上，再按下面的「重新生成」；不是的不用管。"),
       h("table", {}, h("tbody", {}, r.suggestions.map(sg => h("tr", { class: "unsure" },
         h("td", {}, h("input", { type: "checkbox", onchange: e => {
           const i = adds.findIndex(a => a[0] === sg[0] && a[1] === sg[1]);
           if (e.target.checked && i < 0) adds.push([sg[0], sg[1]]);
           if (!e.target.checked && i >= 0) adds.splice(i, 1); } })),
-        h("td", {}, sg[0]), h("td", {}, CAT[sg[1]] || sg[1]), h("td", { class: "small muted" }, sg[2])))))) : null,
+        h("td", {}, sg[0]), h("td", {}, CAT[sg[1]] || sg[1]), h("td", { class: "small muted" }, sg[2]),
+        h("td", { class: "small muted" }, sg[3] === "guess" ? "猜測" : "小模型")))))) : null,
     isMask ? panel("補充漏掉的",
       h("div", { class: "row" }, addText, addCat, h("button", { onclick: () => {
         const t = addText.value.trim(); if (!t) return;

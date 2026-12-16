@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .detect import DetectContext
 from .detect.abbrev import derive as derive_abbrev
+from .detect.guess import guess_names
 from .detect.names import default_allowlist
 from .detect.ollama import make_client
 from .formats import FileResult, handler_for, textfile
@@ -47,7 +48,7 @@ class BatchReport:
     code_like_in_source: list[str] = field(default_factory=list)
     synced_warning: str | None = None
     inputs: list[str] = field(default_factory=list)
-    suggestions: list[list[str]] = field(default_factory=list)   # 小模型建議 [原文, 類別, 文件]
+    suggestions: list[list[str]] = field(default_factory=list)   # 可能漏掉的 [原文, 類別, 文件, 來源 model|guess]
 
 
 # ---------- 報告存取（含原文，DPAPI 加密） ----------
@@ -306,6 +307,20 @@ def _mask_one(src: Path, rel: Path, out_dir: Path, m: MaskSession, planned: dict
     return FileEntry(str(src), str(dst), res)
 
 
+def _add_guesses(entries: list[FileEntry], m: MaskSession) -> None:
+    """副本裡看起來像人名、但沒換掉的詞，列進報告（只提示）。"""
+    have = {(s[0], s[2]) for s in m.suggestions}
+    known = set(m.originals())
+    for e in entries:
+        if e.result.status != "ok" or not e.output:
+            continue
+        name = Path(e.source).name
+        for w, _ in guess_names(_output_text(Path(e.output)), m.ctx.allow, known):
+            if (w, name) not in have:
+                have.add((w, name))
+                m.suggestions.append((w, "person", name, "guess"))
+
+
 def _output_text(path: Path) -> str:
     """副本裡人能看到的文字（判斷要不要重做用）。"""
     try:
@@ -380,6 +395,7 @@ def mask_paths(paths: list[Path], vault: Vault, s: Settings, now: datetime) -> B
     vault.migrate_numbers_v11()
     m = MaskSession(vault, build_context(vault, s), s.label_style)
     entries = _run_mask(_expand(paths), out_dir, m)
+    _add_guesses(entries, m)
     vault.save()
     r = BatchReport(bid, "mask", now.isoformat(timespec="seconds"), str(out_dir), entries, m.replacements(),
                     {}, m.code_like_in_source, synced_folder_name(ws), [str(p) for p in paths],
@@ -402,6 +418,7 @@ def regenerate(batch_id: str, uncheck: list[str], add: list[tuple[str, str]], va
     out_dir.mkdir(parents=True, exist_ok=True)
     planned = {e.source: e.output for e in old.files if e.output}
     entries = _run_mask(_expand([Path(p) for p in old.inputs]), out_dir, m, planned)
+    _add_guesses(entries, m)
     new_outputs = {e.output for e in entries if e.output}
     kept: set[str] = set()
     for e in old.files:              # 改名後舊副本作廢，刪掉（只刪我們自己生成的）

@@ -58,7 +58,7 @@ def test_model_hits_are_suggestions_not_replacements(vault, ctx):
     m = MaskSession(vault, ctx(ollama=fake), "sc")
     text = "今天开会的时候某某某提出了下季度的预算安排和人员调整计划"
     assert m.text(text, "a.txt", use_model=True) == text            # 不直接換
-    assert m.suggestions == [("某某某", "person", "a.txt")]
+    assert m.suggestions == [("某某某", "person", "a.txt", "model")]
     assert vault.entries() == []
 
 
