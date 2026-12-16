@@ -6,8 +6,6 @@
 from __future__ import annotations
 
 import io
-import os
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
@@ -16,7 +14,7 @@ from xml.sax.saxutils import escape
 from ..codes import find_codes
 from ..detect.blocks import category_at, find_blocks
 from ..masker import MaskSession, leak_scan
-from . import FileResult, write_atomic
+from . import FileResult, convert, write_atomic
 
 
 def masked_suffix(src: Path) -> str:
@@ -32,114 +30,16 @@ def col_letter(i: int) -> str:
     return s
 
 
-# ---------------------------------------------------------------- 用 Excel / WPS 另存
-
-_PROGIDS = ("Excel.Application", "Ket.Application", "Et.Application")
-
-# 只讀打開、不跑宏、不更新鏈接、不彈框；密碼參數故意給一個假的，設了打開密碼的文件直接失敗而不是彈窗等人。
-# 存好、關掉工作簿就寫狀態文件，Python 不等 Excel 慢慢退出（實測要等 20 多秒）。
-# 記下新開的、沒有窗口的 Excel 進程號，超時時只關它（Get-Process 快；WMI 查命令行實測要十幾秒）。
-_PS = r"""
-$ErrorActionPreference = 'Stop'
-$src = $env:DESENS_XLS_SRC; $dst = $env:DESENS_XLS_DST; $pidf = $env:DESENS_XLS_PID; $stf = $env:DESENS_XLS_STATUS
-function Get-Xl { @(Get-Process -Name EXCEL, et, wps -ErrorAction SilentlyContinue) }
-$before = @(Get-Xl | ForEach-Object Id)
-$xl = $null
-foreach ($p in 'Excel.Application', 'Ket.Application', 'Et.Application') {
-    for ($i = 0; $i -lt 3 -and -not $xl; $i++) { try { $xl = New-Object -ComObject $p } catch { Start-Sleep 2 } }
-    if ($xl) { break }
-}
-if (-not $xl) { Set-Content -LiteralPath $stf -Value 'fail'; exit 3 }
-Set-Content -LiteralPath $pidf -Value ((Get-Xl | Where-Object { $before -notcontains $_.Id -and $_.MainWindowHandle -eq 0 } |
-    ForEach-Object Id) -join ',')
-$wb = $null
-try {
-    try { $xl.DisplayAlerts = $false } catch {}
-    try { $xl.AutomationSecurity = 3 } catch {}
-    try { $xl.AskToUpdateLinks = $false } catch {}
-    $wb = $xl.Workbooks.Open($src, 0, $true, [Type]::Missing, 'desens-no-password')
-    $wb.SaveAs($dst, 51)
-    $wb.Close($false); $wb = $null
-    Set-Content -LiteralPath $stf -Value 'ok'
-} catch { Set-Content -LiteralPath $stf -Value 'fail' }
-finally {
-    if ($wb) { try { $wb.Close($false) } catch {}; [void][Runtime.InteropServices.Marshal]::ReleaseComObject($wb); $wb = $null }
-    try { $xl.Quit() } catch {}
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($xl); $xl = $null
-    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    # 自己開的 Excel 30 秒內沒退出就關掉（實測有時會一直掛在後台）
-    $mine = @((Get-Content -LiteralPath $pidf -ErrorAction SilentlyContinue) -split ',' | Where-Object { $_ -match '^\d+$' })
-    foreach ($id in $mine) {
-        try { Wait-Process -Id ([int]$id) -Timeout 30 -ErrorAction Stop } catch { Stop-Process -Id ([int]$id) -Force -ErrorAction SilentlyContinue }
-    }
-}
-"""
+# ---------------------------------------------------------------- 用 Excel / WPS 另存（見 convert.py）
 
 
 def office_available() -> bool:
-    if os.environ.get("DESENS_NO_OFFICE") or os.name != "nt":
-        return False
-    import winreg
-    for prog in _PROGIDS:
-        try:
-            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog + r"\CLSID"))
-            return True
-        except OSError:
-            pass
-    return False
-
-
-def _kill(pids: str) -> None:
-    for p in pids.split(","):
-        if p.strip().isdigit():
-            subprocess.run(["taskkill", "/F", "/PID", p.strip()], capture_output=True,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return convert.available("excel")
 
 
 def office_convert(src: Path, dst: Path, timeout: int = 120) -> bool:
     """讓本機 Excel/WPS 把 .xls 另存為 .xlsx。成功返回 True；沒裝、超時、出錯都返回 False（調用方走兜底）。"""
-    if not office_available():
-        return False
-    import time
-    with tempfile.TemporaryDirectory(prefix="desens-xls-", ignore_cleanup_errors=True) as td:
-        script, pidf, stf = Path(td) / "conv.ps1", Path(td) / "pid.txt", Path(td) / "status.txt"
-        script.write_text(_PS, encoding="utf-8-sig")
-        env = dict(os.environ, DESENS_XLS_SRC=str(Path(src).resolve()), DESENS_XLS_DST=str(Path(dst).resolve()),
-                   DESENS_XLS_PID=str(pidf), DESENS_XLS_STATUS=str(stf))
-        ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        try:
-            proc = subprocess.Popen([str(ps), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                                     str(script)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except OSError:
-            return False
-        status, end = "", time.monotonic() + timeout
-        while time.monotonic() < end:
-            try:
-                status = stf.read_text("utf-8-sig", "ignore").strip()
-            except OSError:
-                status = ""
-            if status or proc.poll() is not None:
-                break
-            time.sleep(0.3)
-        if not status and proc.poll() is not None:        # 腳本剛好在兩次查看之間寫完
-            try:
-                status = stf.read_text("utf-8-sig", "ignore").strip()
-            except OSError:
-                pass
-        if not status and proc.poll() is None:            # 超時：關掉腳本和它開的 Excel
-            proc.kill()
-            try:
-                _kill(pidf.read_text("utf-8", "ignore"))
-            except OSError:
-                pass
-    if status != "ok":
-        return False
-    try:
-        with zipfile.ZipFile(dst) as z:
-            return "xl/workbook.xml" in z.namelist()
-    except (zipfile.BadZipFile, OSError):
-        return False
+    return convert.convert(src, dst, "excel", timeout)
 
 
 # ---------------------------------------------------------------- 兜底：xlrd 讀值和格式，自己寫 xlsx

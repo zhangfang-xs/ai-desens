@@ -55,7 +55,7 @@ def _one_table(xml: str, a: int, b: int, kw: dict[str, list[str]], out: dict[int
                     out[p.start()] = cols[i]
 
 
-def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
+def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = None) -> FileResult:
     if is_encrypted_office(src):
         return FileResult("error", "文件設了密碼（加密的 Office 文件），不支持")
     try:
@@ -64,7 +64,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
         return FileResult("error", "文件損壞，打不開")
     if "word/document.xml" not in parts:
         return FileResult("error", "不是有效的 Word 文件")
-    name = Path(src).name
+    name = display_name or Path(src).name
     kw = m.ctx.header_keywords
     m.check_source("\n".join(b.decode("utf-8", "ignore") for n, b in parts.items() if n.endswith(".xml")), name)
 
