@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import openpyxl
+import pytest
 
 from conftest import NOW
 from desens import settings
@@ -111,6 +112,7 @@ def test_xls_second_block_masked(tmp_path, vault, fx):
     assert RARE not in vals
 
 
+@pytest.mark.slow
 def test_find_blocks_fast():
     rows = [(1, {"0": "姓名", "1": "手机", "2": "金额"})]
     rows += [(i, {"0": f"员工{i}", "1": f"1380000{i:04d}", "2": str(i)}) for i in range(2, 50002)]
