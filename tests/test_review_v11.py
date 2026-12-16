@@ -139,3 +139,22 @@ def test_model_all_failed_note(tmp_path, vault, monkeypatch):
     f.write_text("今天开会的时候大家讨论了下季度的预算安排", "utf-8")
     r = batch.mask_paths([f], vault, s, NOW)
     assert any("小模型" in n and "失敗" in n for n in r.notes)
+
+
+# 9. 猜名字只看正文，不看字體表、主題（「游明朝」是日文字體名）
+def test_guess_ignores_theme_and_fonts(tmp_path, vault, fx):
+    import zipfile
+    from pathlib import Path as P
+    from conftest import NOW
+    from desens import settings
+    from desens.batch import mask_paths
+    src = tmp_path / "t.docx"
+    with zipfile.ZipFile(fx["sample.docx"]) as z, zipfile.ZipFile(src, "w") as o:
+        for i in z.infolist():
+            o.writestr(i, z.read(i.filename))
+        o.writestr("word/theme/theme1.xml", '<a:theme><a:font script="Jpan" typeface="游明朝"/>'
+                   '<a:t>，游明朝，</a:t></a:theme>')
+    s = settings.load()
+    s.workspace = str(tmp_path / "ws")
+    r = mask_paths([src], vault, s, NOW)
+    assert "游明朝" not in [x[0] for x in r.suggestions]

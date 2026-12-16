@@ -317,7 +317,7 @@ def _add_guesses(entries: list[FileEntry], m: MaskSession) -> None:
         if e.result.status != "ok" or not e.output:
             continue
         name = Path(e.source).name
-        for w, _ in guess_names(_output_text(Path(e.output)), m.ctx.allow, known):
+        for w, _ in guess_names(_content_text(Path(e.output)), m.ctx.allow, known):
             if (w, name) not in have:
                 have.add((w, name))
                 m.suggestions.append((w, "person", name, "guess"))
@@ -378,6 +378,23 @@ def _model_pass(entries: list[FileEntry], m: MaskSession, s: Settings) -> list[s
     if calls and fails == calls:
         notes.append("本機小模型每次調用都失敗了（設置裡的模型名對嗎？），這批等於沒有用它檢查")
     return notes
+
+
+# 給「可能漏掉的」看的部件：只要正文、表格、批註，不要字體表、主題、樣式（裡面有「游明朝」這種字體名）
+_CONTENT_PARTS = re.compile(r"(word/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml"
+                            r"|xl/(sharedStrings|comments\d*)\.xml|xl/worksheets/sheet\d+\.xml"
+                            r"|ppt/(slides|notesSlides)/[^/]+\.xml|docProps/(core|app)\.xml)$")
+
+
+def _content_text(path: Path) -> str:
+    try:
+        if zipfile.is_zipfile(path):
+            with zipfile.ZipFile(path) as z:
+                return "\n".join(xml_visible_text(z.read(n).decode("utf-8", "ignore")) for n in z.namelist()
+                                 if _CONTENT_PARTS.match(n))
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return ""
+    return _output_text(path)
 
 
 def _output_text(path: Path) -> str:
