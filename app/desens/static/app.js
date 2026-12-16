@@ -2,8 +2,10 @@
 // AI 脫敏助手 小窗口。所有文字都用 textContent 放進頁面，不拼 HTML。
 
 const CAT = { person: "人名", company: "公司/機構", mobile: "手機", phone: "座機", idcard: "身份證",
-  account: "銀行卡/賬號", uscc: "統一社會信用代碼", email: "郵箱", address: "詳細地址", date: "日期" };
-const NAME_CATS = ["person", "company", "address", "mobile", "phone", "idcard", "account", "uscc", "email"];
+  account: "銀行卡/賬號", uscc: "統一社會信用代碼", email: "郵箱", address: "詳細地址", date: "日期",
+  passport: "護照", permit: "港澳台通行證", plate: "車牌", im: "微信/QQ" };
+const NAME_CATS = ["person", "company", "address", "mobile", "phone", "idcard", "account", "uscc", "email",
+  "passport", "permit", "plate", "im"];
 const main = document.getElementById("main");
 let STATUS = null;
 

@@ -91,7 +91,20 @@ _ADDR_SUFFIX = r"(?:自治区|自治區|特别行政区|街道|号院|號院|号
 _ADDR_RE = re.compile(r"(?:[一-龥A-Za-z0-9]{1,12}?" + _ADDR_SUFFIX + r"){2,}")
 _ADDR_END = re.compile(r"(?:号院|號院|号楼|號樓|单元|單元|号|號|室|楼|樓|栋|棟|幢|层|層|弄)$")
 
-_PRIORITY = ["idcard", "uscc", "email", "account", "mobile", "phone", "date", "address"]
+_PASSPORT_RE = re.compile(_NB + r"(?:[EGKPSD]\d{8}|E[A-HJ-NP-Z]\d{7})" + _NA)
+_PASSPORT_CTX = ("护照", "護照", "passport")
+_PERMIT_RE = re.compile(_NB + r"(?:C[0-9A-HJ-NP-Z]\d{7}|L\d{8}|[HM]\d{8}(?:\d{2})?|\d{8})" + _NA)
+_PERMIT_CTX = ("通行证", "通行證", "回乡证", "回鄉證", "台胞证", "台胞證", "港澳", "往来", "往來")
+_PLATE_PROV = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼滬雲遼魯蘇贛晉陝閩貴粵寧瓊"
+PLATE_RE = re.compile(r"(?<![0-9A-Za-z])[" + _PLATE_PROV + r"][A-HJ-NP-Z][·•\s]?"
+                      r"(?:[A-HJ-NP-Z0-9]{5,6}|[A-HJ-NP-Z0-9]{4}[挂掛学學警港澳])(?![0-9A-Za-z])")
+_WX_RE = re.compile(r"(?:微信号?|微信號|weixin|wechat|wx)\s*[:：]?\s*([A-Za-z][-_A-Za-z0-9]{5,19})(?![-_A-Za-z0-9])",
+                    re.I)
+_QQ_RE = re.compile(r"(?:QQ|ＱＱ)(?:号|號|群)?\s*[:：]?\s*([1-9]\d{4,10})(?!\d)", re.I)
+IM_VALUE_RE = re.compile(r"[A-Za-z][-_A-Za-z0-9]{5,19}|[1-9]\d{4,10}")
+
+_PRIORITY = ["idcard", "uscc", "email", "passport", "permit", "plate", "im", "account", "mobile", "phone", "date",
+             "address"]
 
 
 def _hits_for(cat: str, text: str) -> list[Hit]:
@@ -115,6 +128,15 @@ def _hits_for(cat: str, text: str) -> list[Hit]:
             card = 16 <= len(digits) <= 19 and luhn_ok(digits) and (bin_ok(digits) and not order_like(digits))
             if card or (12 <= len(digits) <= 22 and has_ctx):
                 out.append(Hit(m.start(), m.end(), cat, m.group(), "rule", True))
+    elif cat in ("passport", "permit"):
+        rx, words = (_PASSPORT_RE, _PASSPORT_CTX) if cat == "passport" else (_PERMIT_RE, _PERMIT_CTX)
+        out = [Hit(m.start(), m.end(), cat, m.group(), "rule", True) for m in rx.finditer(text)
+               if _ctx_before(text, m.start(), words, 10)]
+    elif cat == "plate":
+        out = [Hit(m.start(), m.end(), cat, m.group(), "rule", True) for m in PLATE_RE.finditer(text)]
+    elif cat == "im":
+        out = [Hit(m.start(1), m.end(1), cat, m.group(1), "rule", True)
+               for rx in (_WX_RE, _QQ_RE) for m in rx.finditer(text)]
     elif cat == "mobile":
         out = [Hit(m.start(), m.end(), cat, m.group(), "rule", True) for m in _MOBILE_RE.finditer(text)]
     elif cat == "phone":

@@ -124,6 +124,14 @@ def _forced(text: str, ctx: DetectContext, forced: str, forced_source: str) -> l
         if rules.idcard_ok(v) and (len(v) == 18 or rules.region_ok(v)):
             return [Hit(start, start + len(s), forced, s, forced_source, True)]
         return None
+    v = re.sub(r"\s", "", s)
+    if forced in ("passport", "permit"):
+        ok = re.fullmatch(r"[A-Za-z0-9]{8,11}", v) and re.search(r"\d", v)
+        return [Hit(start, start + len(s), forced, s, forced_source, True)] if ok else None
+    if forced == "plate":
+        return [Hit(start, start + len(s), forced, s, forced_source, True)] if rules.PLATE_RE.fullmatch(s) else None
+    if forced == "im":
+        return [Hit(start, start + len(s), forced, s, forced_source, True)] if rules.IM_VALUE_RE.fullmatch(v) else None
     if forced == "account" and _ACCOUNTISH.fullmatch(s) and 12 <= len(digits) <= 22:
         return [Hit(start, start + len(s), forced, s, forced_source, True)]
     if forced == "phone" and _PHONEISH.fullmatch(s) and 7 <= len(digits) <= 16:
