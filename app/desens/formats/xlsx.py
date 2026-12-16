@@ -9,7 +9,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from ..detect import plausible
-from ..detect.blocks import category_at, find_blocks
+from ..detect.blocks import block_index, category_at, find_blocks
 from ..detect.headers import category_for_header, looks_like_header
 from ..codes import find_codes
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan, xml_visible_text
@@ -223,12 +223,11 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
         if blocks:     # 每塊表頭下面的值大多不像這一類（如「单位」列裡是「倍」「%」）就不按整列換
             seen: dict[tuple[int, str], list[bool]] = {}
             for r, col, v in texts:
-                for bi, blk in enumerate(blocks):
-                    if r > blk.header_row and (blk.end_row is None or r <= blk.end_row) and col in blk.cols:
-                        v = v.strip()
-                        if v:
-                            seen.setdefault((bi, col), []).append(bool(plausible(blk.cols[col], v)))
-                        break
+                bi = block_index(blocks, r)
+                if bi is not None and col in blocks[bi].cols:
+                    v = v.strip()
+                    if v:
+                        seen.setdefault((bi, col), []).append(bool(plausible(blocks[bi].cols[col], v)))
             for bi, blk in enumerate(blocks):
                 blk.cols = {col: cat for col, cat in blk.cols.items()
                             if not seen.get((bi, col)) or sum(seen[(bi, col)]) >= len(seen[(bi, col)]) / 2}

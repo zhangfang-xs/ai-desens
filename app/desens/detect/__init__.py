@@ -131,7 +131,8 @@ def _forced(text: str, ctx: DetectContext, forced: str, forced_source: str) -> l
     if forced == "plate":
         return [Hit(start, start + len(s), forced, s, forced_source, True)] if rules.PLATE_RE.fullmatch(s) else None
     if forced == "im":
-        return [Hit(start, start + len(s), forced, s, forced_source, True)] if rules.IM_VALUE_RE.fullmatch(v) else None
+        # 整列只認字母開頭的賬號：「微信」「QQ」列在財務表裡常是收款渠道的金額，純數字不整列換
+        return [Hit(start, start + len(s), forced, s, forced_source, True)] if rules.IM_ID_RE.fullmatch(v) else None
     if forced == "account" and _ACCOUNTISH.fullmatch(s) and 12 <= len(digits) <= 22:
         return [Hit(start, start + len(s), forced, s, forced_source, True)]
     if forced == "phone" and _PHONEISH.fullmatch(s) and 7 <= len(digits) <= 16:

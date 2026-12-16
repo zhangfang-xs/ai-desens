@@ -46,7 +46,7 @@ def order_like(d: str) -> bool:
 
 def bin_ok(d: str) -> bool:
     """常見發卡行前綴：銀聯 62、Visa 4、萬事達 51–55 和 2221–2720、運通 34/37、JCB 35。"""
-    return (d.startswith(("62", "4", "34", "37", "35")) or (d[:2].isdigit() and 51 <= int(d[:2]) <= 55)
+    return (d.startswith(("62", "60", "4", "34", "37", "35", "9558", "9559")) or (d[:2].isdigit() and 51 <= int(d[:2]) <= 55)
             or (d[:4].isdigit() and 2221 <= int(d[:4]) <= 2720))
 
 
@@ -85,7 +85,8 @@ _EMAIL_RE = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z
 _DATE_RE = re.compile(_NB + r"(?:\d{4}年\d{1,2}月\d{1,2}日|\d{4}[-/.]\d{1,2}[-/.]\d{1,2})" + _NA)
 
 _ACCT_CTX = ("账号", "帐号", "賬號", "帳號", "账户", "帐户", "賬戶", "帳戶", "开户", "開戶", "卡号", "卡號",
-             "acct", "account", "a/c")
+             "acct", "account", "a/c", "转入", "轉入", "转账", "轉賬", "转帐", "轉帳", "汇入", "匯入",
+             "汇款", "匯款", "收款", "付款")
 
 _ADDR_SUFFIX = r"(?:自治区|自治區|特别行政区|街道|号院|號院|号楼|號樓|大道|单元|單元|省|市|区|區|县|縣|旗|镇|鎮|乡|鄉|路|街|道|巷|弄|里|村|号|號|栋|棟|幢|座|楼|樓|层|層|室)"
 _ADDR_RE = re.compile(r"(?:[一-龥A-Za-z0-9]{1,12}?" + _ADDR_SUFFIX + r"){2,}")
@@ -94,14 +95,16 @@ _ADDR_END = re.compile(r"(?:号院|號院|号楼|號樓|单元|單元|号|號|�
 _PASSPORT_RE = re.compile(_NB + r"(?:[EGKPSD]\d{8}|E[A-HJ-NP-Z]\d{7})" + _NA)
 _PASSPORT_CTX = ("护照", "護照", "passport")
 _PERMIT_RE = re.compile(_NB + r"(?:C[0-9A-HJ-NP-Z]\d{7}|L\d{8}|[HM]\d{8}(?:\d{2})?|\d{8})" + _NA)
-_PERMIT_CTX = ("通行证", "通行證", "回乡证", "回鄉證", "台胞证", "台胞證", "港澳", "往来", "往來")
+_PERMIT_CTX = ("通行证", "通行證", "回乡证", "回鄉證", "台胞证", "台胞證", "港澳", "往来台湾", "往來台灣", "往来大陆",
+               "往來大陸")   # 「往来」單獨出現是會計用語（往来款），不算
 _PLATE_PROV = "京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼滬雲遼魯蘇贛晉陝閩貴粵寧瓊"
 PLATE_RE = re.compile(r"(?<![0-9A-Za-z])[" + _PLATE_PROV + r"][A-HJ-NP-Z][·•\s]?"
                       r"(?:[A-HJ-NP-Z0-9]{5,6}|[A-HJ-NP-Z0-9]{4}[挂掛学學警港澳])(?![0-9A-Za-z])")
-_WX_RE = re.compile(r"(?:微信号?|微信號|weixin|wechat|wx)\s*[:：]?\s*([A-Za-z][-_A-Za-z0-9]{5,19})(?![-_A-Za-z0-9])",
-                    re.I)
+# 「wx」「微信」後面要有冒號或「号」才算（「用wxPython」「微信 Meituan」不是賬號）
+_WX_RE = re.compile(r"(?<![A-Za-z])(?:(?:微信|weixin|wechat|wx)\s*(?:号|號)?\s*[:：]|微信[号號])\s*"
+                    r"([A-Za-z][-_A-Za-z0-9]{5,19})(?![-_A-Za-z0-9])", re.I)
 _QQ_RE = re.compile(r"(?:QQ|ＱＱ)(?:号|號|群)?\s*[:：]?\s*([1-9]\d{4,10})(?!\d)", re.I)
-IM_VALUE_RE = re.compile(r"[A-Za-z][-_A-Za-z0-9]{5,19}|[1-9]\d{4,10}")
+IM_ID_RE = re.compile(r"[A-Za-z][-_A-Za-z0-9]{5,19}")
 
 _PRIORITY = ["idcard", "uscc", "email", "passport", "permit", "plate", "im", "account", "mobile", "phone", "date",
              "address"]

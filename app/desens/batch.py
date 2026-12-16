@@ -374,6 +374,9 @@ def _model_pass(entries: list[FileEntry], m: MaskSession, s: Settings) -> list[s
                 m.suggestions.append((h.text, h.category, name, "model"))
         if frac < 1:
             notes.append(f"{name}：本機小模型只檢查了前 {int(frac * 100)}%（時間到了）")
+    calls, fails = getattr(m.ctx.ollama, "calls", 0), getattr(m.ctx.ollama, "failures", 0)
+    if calls and fails == calls:
+        notes.append("本機小模型每次調用都失敗了（設置裡的模型名對嗎？），這批等於沒有用它檢查")
     return notes
 
 

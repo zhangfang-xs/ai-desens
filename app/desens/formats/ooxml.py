@@ -236,7 +236,8 @@ def embedded_note(parts: dict[str, bytes], thumbs: int = 0, previews: int = 0) -
     if thumbs:
         notes.append("已刪掉文件自帶的縮略圖（上面是原文）")
     if previews:
-        notes.append(f"{previews} 個嵌入對象的預覽圖已換成空白（上面是原文；在 Office 裡雙擊對象會按脫敏後的數據重畫）")
+        notes.append(f"{previews} 張預覽圖或矢量圖片已換成空白（上面畫的是原文，副本裡這些位置會是空框）；"
+                     "注意嵌入對象本身的內容還是原文，交給 AI 前請刪掉這些對象")
     return "；".join(notes)
 
 

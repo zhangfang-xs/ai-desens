@@ -20,6 +20,7 @@ def make_client(url: str, model: str, timeout: float = 60) -> Callable[[str], li
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def call(text: str) -> list[Hit]:
+        call.calls += 1
         try:
             body = json.dumps({"model": model, "prompt": _PROMPT + text, "stream": False,
                                "format": "json"}).encode("utf-8")
@@ -40,8 +41,10 @@ def make_client(url: str, model: str, timeout: float = 60) -> Callable[[str], li
                     out.append(Hit(i, i + len(t), cat, t, "model", False))
                     i = text.find(t, i + len(t))
             return out
-        except Exception:  # noqa: BLE001 — 模型可選，失敗一律當沒結果
+        except Exception:  # noqa: BLE001 — 模型可選，失敗一律當沒結果（次數記下，報告裡說）
+            call.failures += 1
             return []
+    call.calls = call.failures = 0
     return call
 
 
