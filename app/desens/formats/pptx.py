@@ -10,7 +10,7 @@ from ..detect.headers import category_for_header
 from ..masker import LEAK_RULES, MaskSession, RestoreSession, leak_scan, xml_visible_text
 from . import FileResult
 from .ooxml import (embedded_note, is_encrypted_office, mask_embedded, mask_text_nodes, read_parts, restore_office,
-                    rewrite_elements, rewrite_runs, strip_previews, write_parts)
+                    rewrite_attr, rewrite_elements, rewrite_runs, strip_previews, write_parts)
 
 _TEXT_PARTS = re.compile(r"ppt/(slides|notesSlides|slideLayouts|slideMasters|handoutMasters|notesMasters)/[^/]+\.xml$")
 _TBL_TAG = re.compile(r"<a:tbl(?=[\s>])[^>]*>|</a:tbl>")
@@ -62,7 +62,6 @@ def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = N
     name = display_name or Path(src).name
     kw = m.ctx.header_keywords
     m.check_source("\n".join(b.decode("utf-8", "ignore") for n, b in parts.items() if n.endswith(".xml")), name)
-    emb_done, emb_leaks, emb_notes = mask_embedded(parts, m, name, _depth)
 
     def person(s: str) -> str:
         return m.text(s, name, forced="person", forced_source="field")
@@ -81,7 +80,9 @@ def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = N
                                lambda s, pos: m.edits(s, name, forced=forced.get(pos), check_source=False),
                                sentinels=_SENTINELS)
         elif low.endswith(".rels"):
-            continue                                            # 鏈接目標在兜底裡處理
+            xml = rewrite_attr(xml, "Target", text)             # 外部鏈接：mailto、本機路徑
+        elif low in ("ppt/commentauthors.xml", "ppt/authors.xml"):
+            xml = rewrite_attr(xml, "name", person)             # 批註作者
         elif low == "docprops/core.xml":
             for tag in ("dc:creator", "cp:lastModifiedBy"):
                 xml = rewrite_elements(xml, tag, person)
@@ -94,6 +95,7 @@ def mask_file(src: Path, dst: Path, m: MaskSession, display_name: str | None = N
             xml = mask_text_nodes(xml, text)                    # 批註、圖表、其他部件：每個文本節點過一遍
         parts[n] = xml.encode("utf-8")
 
+    emb_done, emb_leaks, emb_notes = mask_embedded(parts, m, name, _depth)   # 正文之後：正文認出的名字也要換
     for n in list(parts):        # 兜底
         if n.endswith((".xml", ".rels", ".vml")):
             parts[n] = m.literal_xml(parts[n].decode("utf-8"), name).encode("utf-8")

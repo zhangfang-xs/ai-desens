@@ -113,3 +113,14 @@ def test_password_doc_fails_fast(tmp_path, vault, fx, ctx, monkeypatch):
             break
         time.sleep(1)
     assert not (_word_pids() - before), "轉換後留下了 Word 進程"
+
+
+@pytest.mark.parametrize("kind", ["excel", "word", "powerpoint"])
+def test_conversion_scripts_parse(tmp_path, kind):
+    """轉換腳本要能被 Windows PowerShell 5.1 解析（括號寫錯時所有轉換都會悄悄失敗）。"""
+    script = tmp_path / f"{kind}.ps1"
+    script.write_text(convert._script(kind), encoding="utf-8-sig")
+    cmd = ("$e = $null; [System.Management.Automation.Language.Parser]::ParseFile("
+           f"'{script}', [ref]$null, [ref]$e) | Out-Null; @($e).Count")
+    out = subprocess.run([str(PS), "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == "0", out.stdout + out.stderr

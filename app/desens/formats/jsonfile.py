@@ -77,33 +77,36 @@ def mask_file(src: Path, dst: Path, m: MaskSession) -> FileResult:
     return FileResult("ok", "", ["正文"] if leaks else [])
 
 
-def _restore_value(v, r: RestoreSession, name: str):
-    if isinstance(v, dict):
-        return {k: _restore_value(x, r, name) for k, x in v.items()}
-    if isinstance(v, list):
-        return [_restore_value(x, r, name) for x in v]
-    if isinstance(v, str):
-        whole = _whole_code(v)
-        out = r.text(v, name)
-        if whole and r.vault.is_number(whole[2], whole[3]) and out.isdigit():
-            return int(out)                         # 原來是數字的號碼：變回數字
-        return out
-    return v
-
-
-def restore_file(src: Path, dst: Path, r: RestoreSession) -> FileResult:
+def restore_file(src: Path, dst: Path, r: RestoreSession, _depth: int = 0) -> FileResult:
+    """在 AI 的原文上直接換：鍵名、字符串值裡的代號都換回（原文按 JSON 轉義），AI 的排版原樣保留；
+    整個字符串值就是一個代號、而且原來是數字的號碼，連引號一起換回數字。"""
+    from ..codes import find_codes_ex
     try:
         text, enc, bom = textfile.decode(Path(src).read_bytes())
     except ValueError as e:
         return FileResult("error", str(e))
+    name = Path(src).name
+    out, pos = [], 0
+    for s, e, cat, num, abbr in find_codes_ex(text):
+        orig = (r.vault.abbr_original_for(cat, num) if abbr else None) or r.vault.original_for(cat, num)
+        if orig is None:
+            r.unknown.setdefault(text[s:e], set()).add(name)
+            continue
+        r.count += 1
+        quoted = s > 0 and text[s - 1] == '"' and e < len(text) and text[e] == '"'
+        if quoted and not abbr and r.vault.is_number(cat, num) and orig.isdigit():
+            out.append(text[pos:s - 1])
+            out.append(orig)                         # 原來是數字：連引號一起換回數字
+            pos = e + 1
+        else:
+            out.append(text[pos:s])
+            out.append(json.dumps(orig, ensure_ascii=False)[1:-1])
+            pos = e
+    out.append(text[pos:])
+    result = "".join(out)
     try:
-        obj = json.loads(text)
-    except ValueError:
-        return textfile.restore_file(src, dst, r)         # AI 寫壞了的 JSON：按文本還原（原文會正確轉義）
-    out = _dump(_restore_value(obj, r, Path(src).name), text)
-    try:
-        data = textfile.encode(out, enc, bom)
+        data = textfile.encode(result, enc, bom)
     except UnicodeEncodeError:
-        data = textfile.encode(out, "utf-8", True)
+        data = textfile.encode(result, "utf-8", True)
     write_atomic(Path(dst), data)
     return FileResult("ok")

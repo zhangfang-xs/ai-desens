@@ -416,13 +416,30 @@ def _content_text(path: Path) -> str:
     return _output_text(path)
 
 
+def _zip_text(data: bytes, depth: int = 0) -> str:
+    """Office 文件裡的文字，連同嵌入的 Office 文件（遞歸）。"""
+    import io
+    out = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for n in z.namelist():
+            if n.endswith((".xml", ".rels", ".vml")):
+                out.append(xml_visible_text(z.read(n).decode("utf-8", "ignore")))
+            elif depth < 4 and "embeddings/" in n and n.lower().endswith((".xlsx", ".xlsm", ".docx", ".pptx")):
+                try:
+                    out.append(_zip_text(z.read(n), depth + 1))
+                except zipfile.BadZipFile:
+                    pass
+    return "\n".join(out)
+
+
 def _output_text(path: Path) -> str:
-    """副本裡人能看到的文字（判斷要不要重做用）。"""
+    """副本裡人能看到的文字，包括嵌入文件和郵件的各部分（判斷要不要重做用）。"""
     try:
+        if path.suffix.lower() == ".eml":
+            from .formats.eml import message_text
+            return message_text(path.read_bytes())
         if zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as z:
-                return "\n".join(xml_visible_text(z.read(n).decode("utf-8", "ignore")) for n in z.namelist()
-                                 if n.endswith((".xml", ".rels", ".vml")))
+            return _zip_text(path.read_bytes())
         raw = path.read_bytes()
         try:
             return textfile.decode(raw)[0]

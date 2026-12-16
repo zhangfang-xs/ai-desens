@@ -42,15 +42,24 @@ _PS = r"""
 $ErrorActionPreference = 'Stop'
 $src = $env:DESENS_CONV_SRC; $dst = $env:DESENS_CONV_DST; $pidf = $env:DESENS_CONV_PID; $stf = $env:DESENS_CONV_STATUS
 function Get-Mine { @(Get-Process -Name __PROCS__ -ErrorAction SilentlyContinue) }
+# 在寫結果之前記下這次冒出來的無窗口進程（Python 讀到結果才會開始下一個轉換，所以不會把下一個的算進來）
+function Save-Mine {
+    $ids = @((Get-Content -LiteralPath $pidf -ErrorAction SilentlyContinue) -split ',' | Where-Object { $_ -match '^\d+$' })
+    $ids += @(Get-Mine | Where-Object { $before -notcontains $_.Id -and $_.MainWindowHandle -eq 0 } | ForEach-Object { "$($_.Id)" })
+    $script:mineIds = @(@($ids) | Select-Object -Unique)
+    Set-Content -LiteralPath $pidf -Value ($script:mineIds -join ',')
+}
+$script:mineIds = @()
 $before = @(Get-Mine | ForEach-Object Id)
+# PowerPoint 和 WPS 是單實例：用戶自己已經開著時，New-Object 會連到用戶那個程序，用完不能 Quit
+$shared = (@($before).Count -gt 0) -and ('__KIND__' -eq 'powerpoint' -or (@(Get-Process -Name wps, et, wpp -ErrorAction SilentlyContinue).Count -gt 0))
 $app = $null
 foreach ($p in __PROGIDS__) {
     for ($i = 0; $i -lt 3 -and -not $app; $i++) { try { $app = New-Object -ComObject $p } catch { Start-Sleep 2 } }
     if ($app) { break }
 }
 if (-not $app) { Set-Content -LiteralPath $stf -Value 'fail'; exit 3 }
-Set-Content -LiteralPath $pidf -Value ((Get-Mine | Where-Object { $before -notcontains $_.Id -and $_.MainWindowHandle -eq 0 } |
-    ForEach-Object Id) -join ',')
+Save-Mine
 $doc = $null
 try {
     try { $app.DisplayAlerts = 0 } catch {}
@@ -58,18 +67,18 @@ try {
     try { $app.AutomationSecurity = 3 } catch {}
 __OPEN_SAVE__
     $doc.Close(); $doc = $null
+    Save-Mine
     Set-Content -LiteralPath $stf -Value 'ok'
-} catch { Set-Content -LiteralPath $stf -Value 'fail' }
+} catch { Save-Mine; Set-Content -LiteralPath $stf -Value 'fail' }
 finally {
     if ($doc) { try { $doc.Close() } catch {}; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($doc) } catch {}; $doc = $null }
-    try { $app.Quit() } catch {}
+    if (-not $shared) { try { $app.Quit() } catch {} }
     try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app) } catch {}; $app = $null
     [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    # 自己開的程序 30 秒內沒退出就關掉（實測有時會一直掛在後台）；打開文檔時才冒出來的進程也算自己的
-    $mine = @((Get-Content -LiteralPath $pidf -ErrorAction SilentlyContinue) -split ',' | Where-Object { $_ -match '^\d+$' })
-    $mine += @(Get-Mine | Where-Object { $before -notcontains $_.Id -and $_.MainWindowHandle -eq 0 } | ForEach-Object { "$($_.Id)" })
-    $mine = @($mine | Select-Object -Unique)
-    Set-Content -LiteralPath $pidf -Value ($mine -join ',')
+    # 自己開的程序（含打開文檔時才冒出來的，見 Save-Mine）30 秒內沒退出就關掉（實測有時會一直掛在後台）
+    # 名單以內存裡的為準：Python 拿到結果就返回、會刪掉臨時文件夾，文件可能已經沒了
+    $mine = @($script:mineIds) + @((Get-Content -LiteralPath $pidf -ErrorAction SilentlyContinue) -split ',' | Where-Object { $_ -match '^\d+$' })
+    $mine = @($mine | Where-Object { $_ } | Select-Object -Unique)
     foreach ($id in $mine) {
         try { Wait-Process -Id ([int]$id) -Timeout 30 -ErrorAction Stop } catch { Stop-Process -Id ([int]$id) -Force -ErrorAction SilentlyContinue }
     }
@@ -92,7 +101,7 @@ def available(kind: str) -> bool:
 
 def _script(kind: str) -> str:
     progids = ", ".join(f"'{p}'" for p in _PROGIDS[kind])
-    return (_PS.replace("__PROCS__", _PROCS[kind]).replace("__PROGIDS__", progids)
+    return (_PS.replace("__PROCS__", _PROCS[kind]).replace("__PROGIDS__", progids).replace("__KIND__", kind)
             .replace("__OPEN_SAVE__", _OPEN_SAVE[kind]))
 
 

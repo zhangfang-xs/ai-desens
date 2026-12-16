@@ -153,7 +153,6 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
     kw = m.ctx.header_keywords
     checkpoint = m.checkpoint()
     m.check_source("\n".join(b.decode("utf-8", "ignore") for n, b in parts.items() if n.endswith(".xml")), name)
-    emb_done, emb_leaks, emb_notes = mask_embedded(parts, m, name, _depth)
 
     def get(n: str) -> str:
         return parts[n].decode("utf-8")
@@ -342,6 +341,8 @@ def mask_file(src: Path, dst: Path, m: MaskSession, _retry: bool = False, displa
         m.rollback(checkpoint)
         return mask_file(src, dst, m, _retry=True, display_name=display_name, _depth=_depth)
 
+    # 嵌入文件放在表格之後：表裡認出的名字嵌入的文件裡也要換
+    emb_done, emb_leaks, emb_notes = mask_embedded(parts, m, name, _depth)
     # 6. 兜底：所有 XML 再按字面把本批已換過的原文換掉（工作表名、定義名、公式除外）
     for n in list(parts):
         if n.endswith((".xml", ".rels", ".vml")):

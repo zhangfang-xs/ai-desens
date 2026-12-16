@@ -71,6 +71,10 @@ def _pdf_text(path: Path) -> tuple[str | None, list[str]]:
             got = ocr.ocr_pdf(path, empty, lang)
             for i in empty:
                 pages[i] = got.get(i, "")
+            failed = [i for i in empty if i not in got]
+            if failed:
+                notes.append(f"有 {len(failed)} 頁文字識別失敗或超時（第 {'、'.join(str(i + 1) for i in failed[:10])} 頁），"
+                             "這些頁沒有檢查，請對照原文件")
         else:
             notes.append(f"有 {len(empty)} 頁沒有文字層，這台電腦沒裝中文文字識別，這些頁沒有檢查")
     return "\n".join(pages), notes
