@@ -61,3 +61,8 @@ def test_app_js_syntax():
         pytest.skip("沒有 node")
     r = subprocess.run([node, "--check", str(STATIC / "app.js")], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_static_mentions_hotkeys():
+    js = (STATIC / "app.js").read_text("utf-8")
+    assert "hotkey_mask" in js and "hotkey_restore" in js and "剪貼板" in js

@@ -199,6 +199,7 @@ class App:
                 "idle_seconds": round(time.time() - self.last_activity),
                 "has_password": bool(self.vault and self.vault.has_password),
                 "tips_seen": self.settings.tips_seen, "backup_reminded": self.settings.backup_reminded,
+                "hotkey_mask": self.settings.hotkey_mask, "hotkey_restore": self.settings.hotkey_restore,
                 "workspace": str(ws), "synced": synced_folder_name(ws),
                 "restore_root": str(batch.restore_root(self.settings))}
 

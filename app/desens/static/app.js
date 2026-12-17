@@ -86,7 +86,9 @@ async function pageHome() {
       h("ol", {},
         h("li", {}, "在文件上右鍵 →「顯示更多選項」→「脫敏給 AI」，或者把文件拖到桌面上的「脫敏給 AI」圖標上。"),
         h("li", {}, "看一眼「這次換了什麼」，把副本拖給智能體。"),
-        h("li", {}, "AI 改好的文件右鍵「還原（AI 脫敏助手）」，或拖到桌面「還原」圖標上；對話框裡的文字到「文字脫敏 / 還原」頁粘貼還原。")),
+        h("li", {}, "AI 改好的文件右鍵「還原（AI 脫敏助手）」，或拖到桌面「還原」圖標上；對話框裡的文字到「文字脫敏 / 還原」頁粘貼還原。"),
+        h("li", {}, "只是一段文字：複製後按 " + (STATUS.hotkey_mask || "（沒設快捷鍵）") + "，剪貼板裡的文字就換好了，直接粘貼給 AI；" +
+          "AI 的回覆複製後按 " + (STATUS.hotkey_restore || "（沒設快捷鍵）") + " 換回真名。快捷鍵可以在「設置」裡改。")),
       h("div", { class: "row" },
         h("span", { class: "muted" }, "工作區："), h("span", { class: "path" }, STATUS.workspace),
         h("button", { onclick: () => api("POST", "open", { what: "workspace" }) }, "打開工作區")),
@@ -283,6 +285,8 @@ async function pageSettings() {
   const oll = h("input", { type: "checkbox", checked: s.ollama_enabled });
   const ollUrl = h("input", { type: "text", value: s.ollama_url });
   const ollModel = h("input", { type: "text", value: s.ollama_model, placeholder: "例如 qwen2.5:3b" });
+  const hkMask = h("input", { type: "text", value: s.hotkey_mask, placeholder: "例如 Ctrl+Alt+D；留空＝不要" });
+  const hkRestore = h("input", { type: "text", value: s.hotkey_restore, placeholder: "例如 Ctrl+Alt+R；留空＝不要" });
   const pwOld = h("input", { type: "password", placeholder: "原密碼（沒設過就不填）" });
   const pwNew = h("input", { type: "password", placeholder: "新密碼（留空表示關閉）" });
   const pwNew2 = h("input", { type: "password", placeholder: "再輸一次新密碼" });
@@ -292,6 +296,10 @@ async function pageSettings() {
       h("label", { class: "row" }, dates, "日期也換"),
       h("div", { class: "small muted" }, "不建議打開「日期也換」：換掉日期以後，AI 就沒法按月份、按日期算了。金額始終不換。")),
     panel("代號樣式", style),
+    panel("剪貼板快捷鍵",
+      h("div", { class: "row" }, "剪貼板脫敏", hkMask), h("div", { class: "row" }, "剪貼板還原", hkRestore),
+      h("div", { class: "small muted" }, "複製一段文字後按快捷鍵，剪貼板裡的文字就換好了。要按住兩個鍵（Ctrl、Alt、Shift 裡任選兩個）再加一個字母或數字。" +
+        "快捷鍵放在開始菜單「AI 脫敏助手」文件夾的兩個快捷方式上，刪掉它們快捷鍵就不管用了。")),
     panel("脫敏工作區", ws, s.synced ? banner("warn", "這個位置在「" + s.synced + "」同步文件夾裡，還原出來的真數據會被傳到網盤。") : null,
       h("div", { class: "small muted" }, "脫敏副本放在這裡，讓智能體只在這裡幹活。不要放在 OneDrive、百度網盤等會同步的文件夾裡。")),
     panel("還原結果放在", rd, s.restore_synced ? banner("warn", "這個位置在「" + s.restore_synced + "」同步文件夾裡，還原出來的真數據會被傳到網盤。") : null,
@@ -303,6 +311,7 @@ async function pageSettings() {
     h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
       const enabled = cats.map(l => l.querySelector("input")).filter(i => i.checked).map(i => i.value);
       await api("PATCH", "settings", { enabled, label_style: style.value, workspace: ws.value.trim(), restore_dir: rd.value.trim(), mask_dates: dates.checked,
+        hotkey_mask: hkMask.value.trim(), hotkey_restore: hkRestore.value.trim(),
         ollama_enabled: oll.checked, ollama_url: ollUrl.value.trim(), ollama_model: ollModel.value.trim() });
       toast("已保存"); route(); } }, "保存設置")),
     panel("啟動密碼",
