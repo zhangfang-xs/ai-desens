@@ -214,8 +214,10 @@ class App:
 
     def patch_settings(self, body: dict) -> dict:
         allowed = {"enabled", "label_style", "workspace", "restore_dir", "mask_dates", "ollama_enabled", "ollama_url",
-                   "ollama_model", "idle_minutes", "header_keywords", "tips_seen", "backup_reminded"}
+                   "ollama_model", "idle_minutes", "header_keywords", "tips_seen", "backup_reminded",
+                   "hotkey_mask", "hotkey_restore"}
         s = settings_mod.load()
+        old_keys = (s.hotkey_mask, s.hotkey_restore)
         for k, v in body.items():
             if k not in allowed:
                 raise ApiError(400, f"不能改 {k}")
@@ -225,6 +227,13 @@ class App:
         except ValueError as e:
             raise ApiError(400, str(e)) from None
         self.settings = s
+        if (s.hotkey_mask, s.hotkey_restore) != old_keys:
+            from . import install
+            try:
+                install.apply_hotkeys(s.hotkey_mask, s.hotkey_restore)
+            except OSError:
+                log.warning("rewrite hotkey shortcuts failed")
+                raise ApiError(500, "快捷鍵已保存，但開始菜單裡的快捷方式沒能更新，請重新運行「安裝.cmd」") from None
         return self.settings_dict()
 
     def text_mask(self, text: str) -> dict:

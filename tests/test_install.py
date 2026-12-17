@@ -21,7 +21,15 @@ def env(tmp_path):
     desk, sendto = tmp_path / "desk", tmp_path / "sendto"
     desk.mkdir()
     sendto.mkdir()
+    progs = tmp_path / "programs"
+    progs.mkdir()
+    real = install.known_folder
+
+    def fake(name):                        # 測試不碰真實的開始菜單
+        return progs if name == "programs" else real(name)
+    install.known_folder = fake
     yield root, desk, sendto
+    install.known_folder = real
     install._delete_tree(winreg.HKEY_CURRENT_USER, r"Software\DesensTest")
 
 
@@ -84,3 +92,35 @@ def test_uninstall_leaves_user_shortcuts(env):
 def test_known_folders():
     assert install.known_folder("desktop").exists()
     assert install.known_folder("sendto").exists()
+
+
+def test_install_puts_clip_shortcuts(env, tmp_path):
+    root, desk, sendto = env
+    progs = tmp_path / "programs"
+    install.install(root, hive_root=HIVE, desktop=desk, sendto=sendto, programs=progs)
+    folder = progs / "AI 脫敏助手"
+    assert {p.name for p in folder.iterdir()} == {"AI 脫敏助手.lnk", "剪貼板脫敏.lnk", "剪貼板還原.lnk"}
+    pyw = str(root / "python" / "pythonw.exe")
+    assert install.read_shortcut(folder / "剪貼板脫敏.lnk") == (pyw, "-m desens clip mask")
+    assert install.read_shortcut(folder / "剪貼板還原.lnk") == (pyw, "-m desens clip restore")
+    assert install.read_hotkey(folder / "剪貼板脫敏.lnk") == 0x0644
+    assert install.read_hotkey(folder / "剪貼板還原.lnk") == 0x0652
+    assert install.read_hotkey(folder / "AI 脫敏助手.lnk") == 0
+    install.uninstall(root, hive_root=HIVE, desktop=desk, sendto=sendto, programs=progs)
+    assert not folder.exists()
+
+
+def test_apply_hotkeys_rewrites(env, tmp_path):
+    root, desk, sendto = env
+    progs = tmp_path / "programs"
+    assert install.apply_hotkeys("Ctrl+Alt+D", "Ctrl+Alt+R", programs=progs) is False     # 沒裝過
+    install.install(root, hive_root=HIVE, desktop=desk, sendto=sendto, programs=progs)
+    assert install.apply_hotkeys("Ctrl+Shift+M", "", programs=progs) is True
+    folder = progs / "AI 脫敏助手"
+    assert install.read_hotkey(folder / "剪貼板脫敏.lnk") == 0x034D
+    assert install.read_hotkey(folder / "剪貼板還原.lnk") == 0
+    assert install.read_shortcut(folder / "剪貼板還原.lnk")[1] == "-m desens clip restore"
+
+
+def test_known_folder_programs():
+    install.known_folder("programs")       # 真實的系統文件夾能取到（只讀，不寫）

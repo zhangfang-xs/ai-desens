@@ -195,3 +195,14 @@ def test_settings_restore_dir(srv, tmp_path):
     assert call(srv, "PATCH", "/api/settings", {"restore_dir": str(tmp_path / "ws" / "x")})[0] == 400
     st, s = call(srv, "PATCH", "/api/settings", {"restore_dir": str(tmp_path / "out")})
     assert st == 200 and s["restore_root"] == str(tmp_path / "out")
+
+
+def test_server_patch_hotkey_rewrites(srv, monkeypatch):
+    from desens import install
+    calls = []
+    monkeypatch.setattr(install, "apply_hotkeys", lambda m, r, programs=None: calls.append((m, r)) or True)
+    st, s = call(srv, "PATCH", "/api/settings", {"hotkey_mask": "ctrl+shift+m"})
+    assert st == 200 and s["hotkey_mask"] == "Ctrl+Shift+M" and calls == [("Ctrl+Shift+M", "Ctrl+Alt+R")]
+    assert call(srv, "PATCH", "/api/settings", {"hotkey_mask": "Ctrl+M"})[0] == 400
+    call(srv, "PATCH", "/api/settings", {"label_style": "tc"})
+    assert len(calls) == 1                  # 沒改快捷鍵就不重寫快捷方式

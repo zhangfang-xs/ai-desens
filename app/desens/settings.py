@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import hotkeys
 from .paths import app_data_dir, default_workspace
 from .types import CATEGORIES
 
@@ -35,6 +36,8 @@ class Settings:
     tips_seen: bool = False
     backup_reminded: bool = False
     known_categories: list[str] = field(default_factory=lambda: list(CATEGORIES))   # 用戶見過的類別（升級時新類別默認打開）
+    hotkey_mask: str = "Ctrl+Alt+D"      # 開始菜單「剪貼板脫敏」的快捷鍵；空＝不要
+    hotkey_restore: str = "Ctrl+Alt+R"
 
 
 def _file() -> Path:
@@ -68,6 +71,9 @@ def save(s: Settings) -> None:
     check_local_url(s.ollama_url)
     if s.label_style not in ("sc", "tc"):
         raise ValueError("標籤樣式只能是 sc 或 tc")
+    s.hotkey_mask, s.hotkey_restore = hotkeys.normalize(s.hotkey_mask), hotkeys.normalize(s.hotkey_restore)
+    if s.hotkey_mask and s.hotkey_mask == s.hotkey_restore:
+        raise ValueError("剪貼板脫敏和剪貼板還原的快捷鍵不能一樣")
     if s.restore_dir:
         ws, rd = Path(s.workspace).resolve(), Path(s.restore_dir).resolve()
         if rd == ws or ws in rd.parents:

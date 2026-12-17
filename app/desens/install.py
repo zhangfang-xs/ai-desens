@@ -10,7 +10,7 @@ import uuid
 import winreg
 from pathlib import Path
 
-from . import __version__
+from . import __version__, hotkeys
 from .paths import app_data_dir, synced_folder_name
 from . import settings as settings_mod
 
@@ -19,7 +19,10 @@ MASK_NAME, RESTORE_NAME, UI_NAME = "脫敏給 AI", "還原（AI 脫敏助手）"
 _ICON_MASK = r"%SystemRoot%\System32\imageres.dll,-5360"
 _ICON_RESTORE = r"%SystemRoot%\System32\imageres.dll,-5313"
 _ICON_UI = r"%SystemRoot%\System32\imageres.dll,-1028"
-_FOLDERS = {"desktop": "B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "sendto": "8983036C-27C0-404B-8F08-102D10DCFD74"}
+_FOLDERS = {"desktop": "B4BFCC3A-DB2C-424C-B029-7FE99A87C641", "sendto": "8983036C-27C0-404B-8F08-102D10DCFD74",
+            "programs": "A77F5D77-2E2B-44C3-A6A2-ABA601054A51"}
+START_FOLDER = "AI 脫敏助手"                      # 開始菜單裡的文件夾（快捷鍵只對開始菜單和桌面上的快捷方式有效）
+CLIP_MASK_NAME, CLIP_RESTORE_NAME = "剪貼板脫敏", "剪貼板還原"
 
 
 # ---------- COM 小工具（不依賴 pywin32 / PowerShell） ----------
@@ -61,9 +64,12 @@ def _release(*objs) -> None:
         _vcall(o, 2, wt.ULONG)(o)
 
 
-def make_shortcut(path: Path, target: str, args: str, icon: str = "", workdir: str = "", desc: str = "") -> None:
+def make_shortcut(path: Path, target: str, args: str, icon: str = "", workdir: str = "", desc: str = "",
+                  hotkey: int = 0) -> None:
     psl, ppf = _shell_link()
     try:
+        if hotkey:
+            _check(_vcall(psl, 13, ctypes.HRESULT, wt.WORD)(psl, hotkey), "SetHotkey")
         _check(_vcall(psl, 20, ctypes.HRESULT, wt.LPCWSTR)(psl, target), "SetPath")
         _check(_vcall(psl, 11, ctypes.HRESULT, wt.LPCWSTR)(psl, args), "SetArguments")
         if workdir:
@@ -88,6 +94,17 @@ def read_shortcut(path: Path) -> tuple[str, str]:
         args = ctypes.create_unicode_buffer(1024)
         _check(_vcall(psl, 10, ctypes.HRESULT, wt.LPWSTR, ctypes.c_int)(psl, args, 1024), "GetArguments")
         return buf.value, args.value
+    finally:
+        _release(ppf, psl)
+
+
+def read_hotkey(path: Path) -> int:
+    psl, ppf = _shell_link()
+    try:
+        _check(_vcall(ppf, 5, ctypes.HRESULT, wt.LPCWSTR, wt.DWORD)(ppf, str(path), 0), "讀取快捷方式")
+        w = wt.WORD()
+        _check(_vcall(psl, 12, ctypes.HRESULT, ctypes.POINTER(wt.WORD))(psl, ctypes.byref(w)), "GetHotkey")
+        return w.value
     finally:
         _release(ppf, psl)
 
@@ -129,12 +146,36 @@ def _shortcuts(root: Path) -> list[tuple[str, str, str, bool]]:
             (UI_NAME, "-m desens ui", _ICON_UI, False)]
 
 
+def _start_shortcuts(root: Path, programs: Path, mask_key: str, restore_key: str) -> None:
+    pyw = str(Path(root) / "python" / "pythonw.exe")
+    folder = Path(programs) / START_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    make_shortcut(folder / f"{UI_NAME}.lnk", pyw, "-m desens ui", _ICON_UI, str(root), UI_NAME)
+    for name, action, key, icon in ((CLIP_MASK_NAME, "mask", mask_key, _ICON_MASK),
+                                    (CLIP_RESTORE_NAME, "restore", restore_key, _ICON_RESTORE)):
+        p = folder / f"{name}.lnk"
+        p.unlink(missing_ok=True)                 # 改成「不要快捷鍵」時要整個重寫，SetHotkey(0) 不清舊值
+        make_shortcut(p, pyw, f"-m desens clip {action}", icon, str(root),
+                      f"把剪貼板裡的文字{'脫敏' if action == 'mask' else '還原'}", hotkeys.parse(key))
+
+
+def apply_hotkeys(mask_key: str, restore_key: str, programs: Path | None = None) -> bool:
+    """設置裡改了快捷鍵：重寫開始菜單裡的兩個快捷方式。沒安裝過（開發時直接跑）返回 False。"""
+    try:
+        root = json.loads((app_data_dir() / "install.json").read_text("utf-8"))["root"]
+    except (OSError, ValueError, KeyError):
+        return False
+    _start_shortcuts(Path(root), programs or known_folder("programs"), mask_key, restore_key)
+    return True
+
+
 def install(root: Path, hive_root: str = r"Software\Classes", desktop: Path | None = None,
-            sendto: Path | None = None) -> list[str]:
+            sendto: Path | None = None, programs: Path | None = None) -> list[str]:
     root = Path(root)
     pyw = str(root / "python" / "pythonw.exe")
     desktop = desktop or known_folder("desktop")
     sendto = sendto or known_folder("sendto")
+    programs = programs or known_folder("programs")
     steps: list[str] = []
     for base in ("*", "Directory"):
         for verb, name, action, icon in ((MASK_VERB, MASK_NAME, "mask", _ICON_MASK),
@@ -153,6 +194,9 @@ def install(root: Path, hive_root: str = r"Software\Classes", desktop: Path | No
     (app_data_dir() / "install.json").write_text(json.dumps({"root": str(root), "version": __version__},
                                                             ensure_ascii=False), "utf-8")
     s = settings_mod.load()
+    _start_shortcuts(root, programs, s.hotkey_mask, s.hotkey_restore)
+    keys = "、".join(f"{n}（{k}）" for n, k in ((CLIP_MASK_NAME, s.hotkey_mask), (CLIP_RESTORE_NAME, s.hotkey_restore)) if k)
+    steps.append(f"開始菜單「{START_FOLDER}」文件夾裡放了：{keys or '剪貼板脫敏、剪貼板還原'}")
     ws = Path(s.workspace)
     ws.mkdir(parents=True, exist_ok=True)
     steps.append(f"脫敏工作區：{ws}")
@@ -170,16 +214,24 @@ def install(root: Path, hive_root: str = r"Software\Classes", desktop: Path | No
 
 
 def uninstall(root: Path, remove_data: bool = False, hive_root: str = r"Software\Classes",
-              desktop: Path | None = None, sendto: Path | None = None) -> list[str]:
+              desktop: Path | None = None, sendto: Path | None = None, programs: Path | None = None) -> list[str]:
     desktop = desktop or known_folder("desktop")
     sendto = sendto or known_folder("sendto")
+    programs = programs or known_folder("programs")
     for base in ("*", "Directory"):
         for verb in (MASK_VERB, RESTORE_VERB):
             _delete_tree(winreg.HKEY_CURRENT_USER, rf"{hive_root}\{base}\shell\{verb}")
     for name, _, _, _ in _shortcuts(Path(root)):
         for folder in (desktop, sendto):
             (folder / f"{name}.lnk").unlink(missing_ok=True)
-    steps = ["已刪除右鍵菜單和桌面、「發送到」裡的圖標"]
+    folder = Path(programs) / START_FOLDER
+    for name in (UI_NAME, CLIP_MASK_NAME, CLIP_RESTORE_NAME):
+        (folder / f"{name}.lnk").unlink(missing_ok=True)
+    try:
+        folder.rmdir()                            # 只刪空文件夾：用戶自己放進去的東西不動
+    except OSError:
+        pass
+    steps = ["已刪除右鍵菜單，桌面、「發送到」和開始菜單裡的圖標"]
     data = app_data_dir()
     (data / "install.json").unlink(missing_ok=True)
     if remove_data:
