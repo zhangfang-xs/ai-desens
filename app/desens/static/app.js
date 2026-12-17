@@ -88,6 +88,13 @@ async function pageHome() {
   render(
     h("h1", {}, "AI 脫敏助手"),
     STATUS.tips_seen ? null : tipsPanel(),
+    STATUS.backup_due ? banner("warn",
+      STATUS.backup_due.added > 200 && STATUS.backup_due.days <= 30
+        ? "上次備份以來新加了 " + STATUS.backup_due.added + " 個代號，建議現在備份一次。"
+        : (STATUS.backup_at ? "已經 " + STATUS.backup_due.days + " 天沒備份了" : "代號對照表還沒有備份過") +
+          "，期間新加了 " + STATUS.backup_due.added + " 個代號。對照表只存在這台電腦上，電腦壞了以前的結果就還原不回來。",
+      " ", h("a", { href: "#/backup" }, "去備份"), " ",
+      h("button", { class: "link", onclick: async () => { await api("POST", "backup/snooze", {}); route(); } }, "知道了")) : null,
     STATUS.synced ? banner("warn", "工作區在「" + STATUS.synced + "」同步文件夾裡，還原出來的真數據會被傳到網盤。建議到「設置」裡換一個位置。") : null,
     panel("怎麼用",
       h("ol", {},
@@ -341,12 +348,13 @@ async function pageBackup() {
   const res = h("div", {});
   render(h("h1", {}, "備份"),
     panel("導出備份", h("p", { class: "muted" }, "代號對照表只存在這台電腦上。換電腦、重裝系統以前，一定要先備份，否則以前發出去的結果就還原不回來了。備份文件用你設的密碼加密，換電腦也能恢復。"),
+      h("p", {}, "上次備份：", STATUS.backup_at ? STATUS.backup_at.replace("T", " ") : h("strong", {}, "還沒備份過")),
       h("div", { class: "row" }, ep, pickBtn(ep, "backup_export")), h("div", { class: "row" }, e1, e2),
       h("button", { class: "primary", onclick: async () => {
         if (!e1.value || e1.value !== e2.value) { toast("兩次密碼要一樣，且不能為空"); return; }
         await api("POST", "backup/export", { path: ep.value.trim().replace(/^"|"$/g, ""), password: e1.value });
         await api("PATCH", "settings", { backup_reminded: true });
-        toast("備份好了"); } }, "導出")),
+        toast("備份好了"); route(); } }, "導出")),
     panel("從備份恢復", h("p", { class: "muted" }, "恢復是「合併」：本機已有的代號保持不變，備份裡多出來的加進來。如果同一個代號在兩邊對應不同的人或公司，會先停下來讓你選。"),
       h("div", { class: "row" }, ip, pickBtn(ip, "backup_import")), h("div", { class: "row" }, i1),
       h("button", { onclick: async () => {

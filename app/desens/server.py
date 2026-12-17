@@ -64,6 +64,8 @@ class App:
             self.vault = Vault.open()
         except VaultLocked:
             self.vault = None
+        self.backup_snoozed = False          # 首頁備份提醒按了「知道了」：這次運行裡不再提醒
+        self._backup_reference()
         self.jobs: dict[str, dict] = {}
         self.q: "queue.Queue[str]" = queue.Queue()
         self.unlocked = threading.Event()
@@ -89,6 +91,27 @@ class App:
     def touch(self) -> None:
         self.last_activity = time.time()
 
+    def _backup_reference(self) -> None:
+        """第一次用帶備份提醒的版本時，從現在開始算。"""
+        if self.vault is None or self.settings.backup_ref_at:
+            return
+        s = settings_mod.load()
+        s.backup_ref_at = datetime.now().isoformat(timespec="seconds")
+        s.backup_ref_count = self.vault.entry_count()
+        try:
+            settings_mod.save(s)
+        except (OSError, ValueError):
+            return
+        self.settings = s
+
+    def backup_exported(self) -> None:
+        s = settings_mod.load()
+        s.backup_at = s.backup_ref_at = datetime.now().isoformat(timespec="seconds")
+        s.backup_ref_count = self.need_vault().entry_count()
+        s.backup_reminded = True
+        settings_mod.save(s)
+        self.settings = s
+
     def need_vault(self) -> Vault:
         if self.vault is None:
             raise ApiError(423, "對照表設了啟動密碼，請先在小窗口裡輸入密碼")
@@ -109,6 +132,7 @@ class App:
             self.unlocked.set()
             self.unlocked_at = time.time()
             log.info("vault unlocked")
+        self._backup_reference()
 
     def check_relock(self, now: float | None = None) -> None:
         """設了啟動密碼時，解鎖後最多保持 relock_minutes 分鐘（不管有沒有在用），到時重新上鎖。"""
@@ -202,6 +226,9 @@ class App:
                 "has_password": bool(self.vault and self.vault.has_password),
                 "tips_seen": self.settings.tips_seen, "backup_reminded": self.settings.backup_reminded,
                 "hotkey_mask": self.settings.hotkey_mask, "hotkey_restore": self.settings.hotkey_restore,
+                "backup_at": self.settings.backup_at,
+                "backup_due": None if (self.vault is None or self.backup_snoozed) else
+                settings_mod.backup_due(self.settings, self.vault.entry_count(), datetime.now()),
                 "workspace": str(ws), "synced": synced_folder_name(ws),
                 "restore_root": str(batch.restore_root(self.settings))}
 
@@ -482,6 +509,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "backup/export" and method == "POST":
             v = app.need_vault()
             v.export_backup(Path(body["path"]), body.get("password") or "")
+            app.backup_exported()
+            return {"ok": True}
+        if path == "backup/snooze" and method == "POST":
+            app.backup_snoozed = True
             return {"ok": True}
         if path == "backup/import" and method == "POST":
             v = app.need_vault()

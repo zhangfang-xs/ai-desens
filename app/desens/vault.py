@@ -157,6 +157,9 @@ class Vault:
                 shutil.copy2(self.path, self.path.with_name(f"{self.path.name}.bak1"))
             _replace(tmp, self.path)
 
+    def entry_count(self) -> int:
+        return len(self._entries)
+
     # ---------- 密碼 ----------
     @property
     def has_password(self) -> bool:

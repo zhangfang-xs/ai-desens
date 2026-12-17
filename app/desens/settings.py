@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -38,6 +39,9 @@ class Settings:
     known_categories: list[str] = field(default_factory=lambda: list(CATEGORIES))   # 用戶見過的類別（升級時新類別默認打開）
     hotkey_mask: str = "Ctrl+Alt+D"      # 開始菜單「剪貼板脫敏」的快捷鍵；空＝不要
     hotkey_restore: str = "Ctrl+Alt+R"
+    backup_at: str = ""                  # 上次導出備份的時間
+    backup_ref_at: str = ""              # 備份提醒的起點：上次導出備份，或第一次用 1.3.0 的時候
+    backup_ref_count: int = -1           # 起點時對照表裡的代號條數
 
 
 def _file() -> Path:
@@ -59,6 +63,23 @@ def load() -> Settings:
     for cat, words in _default_keywords().items():              # 新類別的表頭詞補上；用戶改過的類別不動
         s.header_keywords.setdefault(cat, words)
     return s
+
+
+REMIND_DAYS, REMIND_ADDED = 30, 200
+
+
+def backup_due(s: Settings, count: int, now: datetime) -> dict | None:
+    """要不要提醒備份：距起點超過 30 天且期間新增過代號，或起點以來新增代號超過 200 條。"""
+    if not s.backup_ref_at or s.backup_ref_count < 0:
+        return None
+    try:
+        days = (now - datetime.fromisoformat(s.backup_ref_at)).days
+    except ValueError:
+        return None
+    added = count - s.backup_ref_count
+    if (days > REMIND_DAYS and added > 0) or added > REMIND_ADDED:
+        return {"days": days, "added": added}
+    return None
 
 
 def check_local_url(url: str) -> None:
