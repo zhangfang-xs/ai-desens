@@ -103,9 +103,9 @@ def test_settings_rejects_mirror_in_workspace(ws, tmp_path):
                 tmp_path / "AI脫敏已還原", tmp_path / "home"):
         ws.backup_mirror = str(bad)
         with pytest.raises(ValueError):
-            settings.save(ws)
+            settings.check_mirror(ws)
     ws.backup_mirror = str(tmp_path / "另一個盤" / "脫敏備份")
-    settings.save(ws)
+    settings.check_mirror(ws)
     assert (tmp_path / "另一個盤" / "脫敏備份").is_dir()
 
 
@@ -129,3 +129,97 @@ def test_server_import_mirror_copy(srv, tmp_path):  # noqa: F811
     copy = next(m.glob(PAT))
     st, r = call(srv, "POST", "/api/backup/import", {"path": str(copy), "password": ""})
     assert st == 200 and r["ok"] is True
+
+
+# ---------- 整支審閱後補的 ----------
+def test_password_change_while_mirror_unplugged(tmp_path):
+    m = tmp_path / "U盤" / "備份"
+    (tmp_path / "U盤").mkdir()
+    v = _v(tmp_path, m)
+    v.save()
+    v.save()
+    hidden = tmp_path / "抽屜"
+    (tmp_path / "U盤").rename(hidden)                      # 拔掉 U 盤
+    v.set_password("pw")
+    v.save()
+    assert v.mirror_error
+    hidden.rename(tmp_path / "U盤")                        # 插回來
+    v.save()
+    files = list(m.glob(PAT))
+    assert len(files) == 1
+    with pytest.raises(VaultLocked):
+        Vault.open(files[0])
+
+
+def test_pending_purge_survives_restart(tmp_path):
+    m = tmp_path / "U盤" / "備份"
+    (tmp_path / "U盤").mkdir()
+    v = _v(tmp_path, m)
+    v.save()
+    hidden = tmp_path / "抽屜"
+    (tmp_path / "U盤").rename(hidden)
+    v.set_password("pw")
+    v.save()
+    hidden.rename(tmp_path / "U盤")
+    v2 = Vault.open(v.path, password="pw")                  # 服務重啟過
+    v2.mirror_dir = m
+    v2.save()
+    assert all(_locked(p) for p in m.glob(PAT))
+
+
+def _locked(p):
+    try:
+        Vault.open(p)
+    except VaultLocked:
+        return True
+    return False
+
+
+def test_old_mirror_folder_purged_on_password_change(tmp_path):
+    old, new = tmp_path / "舊位置", tmp_path / "新位置"
+    v = _v(tmp_path, old)
+    v.save()
+    v.mirror_dir = new
+    v.save()
+    v.set_password("pw")
+    v.save()
+    assert not list(old.glob(PAT))
+    assert len(list(new.glob(PAT))) == 1
+
+
+def test_leftover_tmp_copies_removed(tmp_path):
+    m = tmp_path / "U盤"
+    v = _v(tmp_path, m)
+    v.save()
+    (m / "AI脫敏助手-對照表-20260101-000000.dat.tmp").write_bytes(v.path.read_bytes())
+    v.save()
+    assert not list(m.glob("*.tmp"))
+
+
+def test_clearing_mirror_clears_error(tmp_path):
+    bad = tmp_path / "不是文件夾"
+    bad.write_bytes(b"x")
+    v = _v(tmp_path, bad)
+    v.save()
+    assert v.mirror_error
+    v.mirror_dir = None
+    v.save()
+    assert v.mirror_error is None
+
+
+def _missing_drive():
+    import os
+    return next(f"{c}:\\" for c in "QRSTUVWXYZ" if not os.path.exists(f"{c}:\\"))
+
+
+def test_unplugged_mirror_does_not_break_settings_or_export(srv, tmp_path):  # noqa: F811
+    s = settings.load()
+    s.backup_mirror = _missing_drive() + "脫敏備份"          # U 盤拔掉了：盤符不存在
+    settings.save(s)
+    srv.app.settings = s
+    srv.app._apply_mirror()
+    assert call(srv, "PATCH", "/api/settings", {"label_style": "tc"})[0] == 200
+    call(srv, "POST", "/api/text/mask", {"text": "联系人：张三"})
+    assert call(srv, "POST", "/api/backup/export", {"path": str(tmp_path / "b.bak"), "password": "x"})[0] == 200
+    assert settings.load().backup_at
+    assert call(srv, "PATCH", "/api/settings", {"backup_mirror": str(tmp_path / "Z" / "x" / "\0")})[0] == 400

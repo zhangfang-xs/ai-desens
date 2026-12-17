@@ -91,8 +91,8 @@ async function pageHome() {
     STATUS.backup_due ? banner("warn",
       STATUS.backup_due.added > 200 && STATUS.backup_due.days <= 30
         ? "上次備份以來新加了 " + STATUS.backup_due.added + " 個代號，建議現在備份一次。"
-        : (STATUS.backup_at ? "已經 " + STATUS.backup_due.days + " 天沒備份了" : "代號對照表還沒有備份過") +
-          "，期間新加了 " + STATUS.backup_due.added + " 個代號。對照表只存在這台電腦上，電腦壞了以前的結果就還原不回來。",
+        : (STATUS.backup_at ? "已經 " + STATUS.backup_due.days + " 天沒備份了" : "已經 " + STATUS.backup_due.days + " 天沒有記錄到備份") +
+          "，這期間新加了 " + STATUS.backup_due.added + " 個代號。對照表只存在這台電腦上，電腦壞了以前的結果就還原不回來。",
       " ", h("a", { href: "#/backup" }, "去備份"), " ",
       h("button", { class: "link", onclick: async () => { await api("POST", "backup/snooze", {}); route(); } }, "知道了")) : null,
     STATUS.mirror_error ? banner("bad", STATUS.mirror_error + "。請檢查 U 盤是否插著，或到「設置」裡換一個位置。") : null,
@@ -354,7 +354,8 @@ async function pageBackup() {
   const res = h("div", {});
   render(h("h1", {}, "備份"),
     panel("導出備份", h("p", { class: "muted" }, "代號對照表只存在這台電腦上。換電腦、重裝系統以前，一定要先備份，否則以前發出去的結果就還原不回來了。備份文件用你設的密碼加密，換電腦也能恢復。"),
-      h("p", {}, "上次備份：", STATUS.backup_at ? STATUS.backup_at.replace("T", " ") : h("strong", {}, "還沒備份過")),
+      h("p", {}, "上次備份：", STATUS.backup_at ? STATUS.backup_at.replace("T", " ") : h("strong", {}, "沒有記錄"),
+        STATUS.backup_at ? null : h("span", { class: "small muted" }, "（1.3.0 以前導出的備份不記時間）")),
       h("div", { class: "row" }, ep, pickBtn(ep, "backup_export")), h("div", { class: "row" }, e1, e2),
       h("button", { class: "primary", onclick: async () => {
         if (!e1.value || e1.value !== e2.value) { toast("兩次密碼要一樣，且不能為空"); return; }

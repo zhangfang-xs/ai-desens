@@ -64,3 +64,18 @@ def test_snooze_only_this_run(srv):  # noqa: F811
 def test_static_backup_banner():
     js = (STATIC / "app.js").read_text("utf-8")
     assert "backup/snooze" in js and "backup_due" in js and "上次備份" in js
+
+
+def test_import_does_not_trigger_reminder(srv, tmp_path):  # noqa: F811
+    from desens.vault import Vault
+    other = Vault.open(tmp_path / "other" / "vault.dat")
+    for i in range(250):
+        other.code_for("person", f"测试{i:03d}号")
+    other.export_backup(tmp_path / "o.bak", "pw")
+    assert call(srv, "POST", "/api/backup/import", {"path": str(tmp_path / "o.bak"), "password": "pw"})[1]["ok"]
+    assert call(srv, "GET", "/api/status")[1]["backup_due"] is None
+
+
+def test_static_no_false_never_backed_up():
+    js = (STATIC / "app.js").read_text("utf-8")
+    assert "還沒備份過" not in js and "還沒有備份過" not in js

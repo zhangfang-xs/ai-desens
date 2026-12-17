@@ -68,6 +68,8 @@ class Vault:
         self._migrations: set[str] = set()                   # 做過的一次性遷移
         self.mirror_dir: Path | None = None                  # 設置裡的「另存一份自動備份到」
         self.mirror_error: str | None = None
+        self._mirror_seen: set[str] = set()                  # 另存過副本的所有文件夾（改密碼時都要清）
+        self._mirror_purge: set[str] = set()                 # 改了密碼、還沒清掉舊副本的文件夾（U 盤拔著時留到下次）
 
     # ---------- 打開 / 保存 ----------
     @classmethod
@@ -119,6 +121,8 @@ class Vault:
             self._put_abbr(a["cat"], a["num"], a["display"])
         self._report_salt = bytes.fromhex(d.get("report_salt", "")) or self._report_salt
         self._migrations = set(d.get("migrations", []))
+        self._mirror_seen = set(d.get("mirror_seen", []))
+        self._mirror_purge = set(d.get("mirror_purge", []))
 
     def _to_json(self) -> dict:
         return {
@@ -132,11 +136,14 @@ class Vault:
             "abbr": [{"cat": c, "num": n, "display": a["display"]} for (c, n), a in sorted(self._abbr.items())],
             "report_salt": self._report_salt.hex(),
             "migrations": sorted(self._migrations),
+            "mirror_seen": sorted(self._mirror_seen),
+            "mirror_purge": sorted(self._mirror_purge),
         }
 
     def save(self) -> None:
         with self._lock:
-            purge = self._purge_backups
+            if self.mirror_dir:
+                self._mirror_seen.add(str(self.mirror_dir))
             payload = json.dumps(self._to_json(), ensure_ascii=False).encode("utf-8")
             if self._password is None:
                 body = b"\x00" + dpapi_protect(payload)
@@ -160,19 +167,42 @@ class Vault:
                         _replace(src, self.path.with_name(f"{self.path.name}.bak{i + 1}"))
                 shutil.copy2(self.path, self.path.with_name(f"{self.path.name}.bak1"))
             _replace(tmp, self.path)
-            self._mirror(purge)
+            self._mirror()
 
-    def _mirror(self, purge: bool) -> None:
+    @staticmethod
+    def _wipe_copies(d: Path) -> None:
+        for pat in ("*.dat", "*.dat.tmp"):
+            for p in d.glob(MIRROR_PREFIX + pat):
+                p.unlink(missing_ok=True)
+
+    def _purge_old_copies(self) -> None:
+        """改了密碼：所有另存位置裡的舊副本（舊方式加密，可能只有 DPAPI）都要刪。拔著的 U 盤留到插回來再刪。"""
+        for s in sorted(self._mirror_purge):
+            d = Path(s)
+            try:
+                if d.is_dir():
+                    self._wipe_copies(d)
+                    self._mirror_purge.discard(s)
+                elif d.parent.is_dir():              # 盤在、文件夾被刪了：沒東西可清
+                    self._mirror_purge.discard(s)
+            except OSError:
+                pass
+
+    def _mirror(self) -> None:
         """把加密的對照表另存一份到別的位置（保留最近 5 份）。失敗不影響保存，只記下原因。"""
+        self._purge_old_copies()
         d = self.mirror_dir
         if not d:
+            self.mirror_error = None
             return
         d = Path(d)
+        if str(d) in self._mirror_purge:             # 舊副本還沒刪掉之前不往這裡寫（盤不在，本來也寫不了）
+            self.mirror_error = f"上次沒能另存到 {d}：找不到這個位置（U 盤沒插？）"
+            return
         try:
-            d.mkdir(parents=True, exist_ok=True)
-            if purge:                          # 改了密碼：舊副本是舊方式加密的，不能留
-                for p in d.glob(MIRROR_PREFIX + "*.dat"):
-                    p.unlink(missing_ok=True)
+            d.mkdir(exist_ok=True)                   # 只建最後一層：盤符或上一層不在（U 盤拔了）就算失敗
+            for p in d.glob(MIRROR_PREFIX + "*.dat.tmp"):
+                p.unlink(missing_ok=True)            # 上次寫到一半留下的
             import datetime as _dt
             stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
             dst, i = d / f"{MIRROR_PREFIX}{stamp}.dat", 2
@@ -201,6 +231,7 @@ class Vault:
             self._password = new or None
             self._report_key = None
             self._purge_backups = True
+            self._mirror_purge |= self._mirror_seen | ({str(self.mirror_dir)} if self.mirror_dir else set())
 
     def check_password(self, pw: str | None) -> bool:
         return self._password is None or pw == self._password

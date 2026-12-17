@@ -93,7 +93,8 @@ def _inside(p: Path, root: Path) -> bool:
     return p == root or root in p.parents or p in root.parents
 
 
-def _check_mirror(s: Settings) -> None:
+def check_mirror(s: Settings) -> None:
+    """設置「另存一份自動備份到」時檢查位置（只在改這一項時查；平時 U 盤拔著不影響保存設置）。"""
     m = Path(s.backup_mirror)
     if not m.is_absolute():
         raise ValueError("「另存一份自動備份到」要寫完整路徑，例如 E:\\脫敏備份")
@@ -124,8 +125,6 @@ def save(s: Settings) -> None:
         ws, rd = Path(s.workspace).resolve(), Path(s.restore_dir).resolve()
         if rd == ws or ws in rd.parents:
             raise ValueError("還原結果不能放在工作區裡面，否則智能體能讀到還原出來的真數據")
-    if s.backup_mirror:
-        _check_mirror(s)
     d = asdict(s)
     d["enabled"] = sorted(s.enabled)
     tmp = _file().with_suffix(".tmp")

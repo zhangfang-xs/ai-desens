@@ -137,8 +137,14 @@ def _clip_text(action: str, text: str, put, post) -> str:
     from . import winui
     try:
         st, r = post(f"/api/text/{action}", {"text": text})
-    except Exception:  # noqa: BLE001
+    except RuntimeError:
         return "AI 脫敏助手的後台服務沒能啟動，請稍後再試"
+    except Exception:  # noqa: BLE001 — 超時、連接斷開
+        return "後台很忙，沒有完成，請稍後再按一次"
+    if st == 409:
+        return "後台正在處理文件，等處理完再按一次"
+    if st == 413:
+        return "文字太長了，請分成幾段再按"
     if st == 423:
         _open_ui("unlock")
         return "對照表設了啟動密碼：先在彈出的頁面輸入密碼，再按一次快捷鍵"

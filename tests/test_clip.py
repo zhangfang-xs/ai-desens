@@ -116,3 +116,20 @@ def test_real_toast_returns(monkeypatch):
     t = time.time()
     hwnd = winui.toast("測試提示", 800)
     assert hwnd and 0.5 < time.time() - t < 3
+
+
+def test_clip_while_batch_running(srv):  # noqa: F811
+    srv.app.lock.acquire()                     # 模擬正在處理一批文件
+    try:
+        b = Board("联系人：张三")
+        t = time.time()
+        msg = run(srv, b, "mask")
+    finally:
+        srv.app.lock.release()
+    assert "正在處理文件" in msg and time.time() - t < 20 and b.put_calls == []
+
+
+def test_clip_too_long(srv):  # noqa: F811
+    b = Board("x")
+    msg = cli.clip("mask", get=b.get, put=b.put, say=b.say, post=lambda p, body: (413, {"error": "內容太大"}))
+    assert "太長" in msg
