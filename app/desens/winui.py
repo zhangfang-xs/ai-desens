@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import os
+import threading
 import time
 
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -168,14 +169,67 @@ _OFN_FILEMUSTEXIST, _OFN_EXPLORER, _OFN_DONTADDTORECENT = 0x1000, 0x80000, 0x200
 _WS_EX_TOPMOST_ONLY = 0x00000008
 
 
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+
+
+_u32.MonitorFromPoint.restype = wt.HMONITOR
+_u32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
+_u32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+
+
+def _cursor_work_area() -> tuple[int, int, int, int]:
+    """鼠標所在屏幕的工作區（不含任務欄）：用戶剛在瀏覽器裡點了「選擇…」，鼠標就在那塊屏幕上。"""
+    pt = wt.POINT()
+    _u32.GetCursorPos(ctypes.byref(pt))
+    mi = _MONITORINFO()
+    mi.cbSize = ctypes.sizeof(_MONITORINFO)
+    if not _u32.GetMonitorInfoW(_u32.MonitorFromPoint(pt, 2), ctypes.byref(mi)):    # MONITOR_DEFAULTTONEAREST
+        return 0, 0, _u32.GetSystemMetrics(0), _u32.GetSystemMetrics(1)
+    w = mi.rcWork
+    return w.left, w.top, w.right - w.left, w.bottom - w.top
+
+
+_u32.FindWindowW.restype = wt.HWND
+_u32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
+_u32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+_u32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+
+
+def _center_when_shown(title: str, area: tuple[int, int, int, int], wait: float = 10) -> None:
+    """對話框會記住上次的位置（可能在另一塊屏幕或角落）：出來以後挪到鼠標所在屏幕的正中間。
+    它剛出來的一兩秒裡自己還會再定一次位置，所以在這段時間裡一直看著，被挪回去就再挪。"""
+    end, settle = time.time() + wait, None
+    x, y, aw, ah = area
+    while time.time() < end:
+        h = _u32.FindWindowW("#32770", title)
+        if not h:
+            if settle:                                # 已經關掉了
+                return
+            time.sleep(0.05)
+            continue
+        settle = settle or time.time() + 2.5
+        r = wt.RECT()
+        _u32.GetWindowRect(h, ctypes.byref(r))
+        w, hh = r.right - r.left, r.bottom - r.top
+        tx, ty = x + max(0, (aw - w) // 2), y + max(0, (ah - hh) // 2)
+        if (r.left, r.top) != (tx, ty):
+            _u32.SetWindowPos(h, None, tx, ty, 0, 0, 0x0001 | 0x0004 | 0x0010)  # NOSIZE | NOZORDER | NOACTIVATE
+        if time.time() > settle:
+            return
+        time.sleep(0.1)
+
+
 def pick_file(save: bool, title: str, filters: list[tuple[str, str]], default_name: str = "") -> str:
     """彈 Windows 的打開/保存文件對話框，返回選好的完整路徑；取消返回 ""。
     用一個置頂的隱藏小窗口當主窗口，讓對話框出現在瀏覽器上面。"""
     cd = ctypes.WinDLL("comdlg32")
     ole = ctypes.WinDLL("ole32")
     hr = ole.CoInitializeEx(None, 0x2)              # 對話框要 STA；服務的請求線程是新開的，沒初始化過 COM
+    area = _cursor_work_area()
     owner = _u32.CreateWindowExW(_WS_EX_TOPMOST_ONLY | _WS_EX_TOOLWINDOW, "STATIC", "AI 脫敏助手", _WS_POPUP,
-                                 0, 0, 0, 0, None, None, None, None)
+                                 area[0], area[1], 0, 0, None, None, None, None)
+    threading.Thread(target=_center_when_shown, args=(title, area), daemon=True).start()
     buf = ctypes.create_unicode_buffer(default_name, 4096)
     flt = "".join(f"{name}\0{pat}\0" for name, pat in filters + [("所有文件", "*.*")]) + "\0"
     ext = next((p.split(";")[0].lstrip("*.") for _, p in filters if p.startswith("*.") and "*" not in p[2:]), None)

@@ -73,3 +73,36 @@ def test_real_open_dialog(tmp_path):
         u32.PostMessageW(ctypes.c_void_p(hwnd), 0x0111, 1, 0)                # WM_COMMAND IDOK
         t.join(2)
     assert out.get("p") == str(f)
+
+
+@pytest.mark.slow
+def test_dialog_centered_on_cursor_monitor():
+    from ctypes import wintypes as wt
+    u32 = ctypes.windll.user32
+    u32.FindWindowW.restype = ctypes.c_void_p
+    u32.MonitorFromPoint.restype = ctypes.c_void_p
+    pt = wt.POINT()
+    u32.GetCursorPos(ctypes.byref(pt))
+
+    class MI(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+    mi = MI()
+    mi.cbSize = ctypes.sizeof(MI)
+    u32.GetMonitorInfoW(ctypes.c_void_p(u32.MonitorFromPoint(pt, 2)), ctypes.byref(mi))
+    t = threading.Thread(target=lambda: winui.pick_file(False, "居中測試", [("備份", "*.bak")]), daemon=True)
+    t.start()
+    hwnd = None
+    end = time.time() + 20
+    while time.time() < end and not hwnd:
+        hwnd = u32.FindWindowW("#32770", "居中測試")
+        time.sleep(0.2)
+    assert hwnd
+    time.sleep(1)
+    r = wt.RECT()
+    u32.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(r))
+    u32.PostMessageW(ctypes.c_void_p(hwnd), 0x0010, 0, 0)           # WM_CLOSE
+    t.join(10)
+    w = mi.rcWork
+    cx, cy = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+    assert w.left <= r.left and r.right <= w.right and w.top <= r.top and r.bottom <= w.bottom
+    assert abs(cx - (w.left + w.right) // 2) < 80 and abs(cy - (w.top + w.bottom) // 2) < 80
