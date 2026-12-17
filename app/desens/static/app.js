@@ -95,6 +95,7 @@ async function pageHome() {
           "，期間新加了 " + STATUS.backup_due.added + " 個代號。對照表只存在這台電腦上，電腦壞了以前的結果就還原不回來。",
       " ", h("a", { href: "#/backup" }, "去備份"), " ",
       h("button", { class: "link", onclick: async () => { await api("POST", "backup/snooze", {}); route(); } }, "知道了")) : null,
+    STATUS.mirror_error ? banner("bad", STATUS.mirror_error + "。請檢查 U 盤是否插著，或到「設置」裡換一個位置。") : null,
     STATUS.synced ? banner("warn", "工作區在「" + STATUS.synced + "」同步文件夾裡，還原出來的真數據會被傳到網盤。建議到「設置」裡換一個位置。") : null,
     panel("怎麼用",
       h("ol", {},
@@ -299,6 +300,7 @@ async function pageSettings() {
   const oll = h("input", { type: "checkbox", checked: s.ollama_enabled });
   const ollUrl = h("input", { type: "text", value: s.ollama_url });
   const ollModel = h("input", { type: "text", value: s.ollama_model, placeholder: "例如 qwen2.5:3b" });
+  const mirror = h("input", { type: "text", value: s.backup_mirror, placeholder: "例如 E:\\脫敏備份；不填＝不另存", style: "width:100%" });
   const hkMask = h("input", { type: "text", value: s.hotkey_mask, placeholder: "例如 Ctrl+Alt+D；留空＝不要" });
   const hkRestore = h("input", { type: "text", value: s.hotkey_restore, placeholder: "例如 Ctrl+Alt+R；留空＝不要" });
   const pwOld = h("input", { type: "password", placeholder: "原密碼（沒設過就不填）" });
@@ -318,6 +320,10 @@ async function pageSettings() {
       h("div", { class: "small muted" }, "脫敏副本放在這裡，讓智能體只在這裡幹活。不要放在 OneDrive、百度網盤等會同步的文件夾裡。")),
     panel("還原結果放在", rd, s.restore_synced ? banner("warn", "這個位置在「" + s.restore_synced + "」同步文件夾裡，還原出來的真數據會被傳到網盤。") : null,
       h("div", { class: "small muted" }, "還原出來的是真數據，所以放在工作區外面，不能放在工作區裡面。不填就用工作區旁邊的「AI脫敏已還原」。")),
+    panel("另存一份自動備份到（可選）", mirror,
+      STATUS.mirror_error ? banner("bad", STATUS.mirror_error) : null,
+      h("div", { class: "small muted" }, "每次對照表有變化，把加密的對照表另存一份到這裡（比如 U 盤或另一個盤），保留最近 5 份，用來防對照表文件被誤刪或損壞。" +
+        "這份副本只能在這台電腦、這個 Windows 賬號下打開；換電腦、重裝系統要用「備份」頁的「導出備份」（用密碼加密）。不能放在工作區、還原結果文件夾或網盤同步文件夾裡。")),
     panel("本機小模型（可選）",
       h("label", { class: "row" }, oll, "用本機 Ollama 補抓正文裡漏掉的人名、公司名（只標黃讓你確認，不直接換）"),
       h("div", { class: "row" }, "地址", ollUrl, "模型", ollModel),
@@ -325,7 +331,7 @@ async function pageSettings() {
     h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
       const enabled = cats.map(l => l.querySelector("input")).filter(i => i.checked).map(i => i.value);
       await api("PATCH", "settings", { enabled, label_style: style.value, workspace: ws.value.trim(), restore_dir: rd.value.trim(), mask_dates: dates.checked,
-        hotkey_mask: hkMask.value.trim(), hotkey_restore: hkRestore.value.trim(),
+        hotkey_mask: hkMask.value.trim(), hotkey_restore: hkRestore.value.trim(), backup_mirror: mirror.value.trim().replace(/^"|"$/g, ""),
         ollama_enabled: oll.checked, ollama_url: ollUrl.value.trim(), ollama_model: ollModel.value.trim() });
       toast("已保存"); route(); } }, "保存設置")),
     panel("啟動密碼",
@@ -344,7 +350,7 @@ async function pageBackup() {
   const e1 = h("input", { type: "password", placeholder: "備份密碼" });
   const e2 = h("input", { type: "password", placeholder: "再輸一次" });
   const ip = h("input", { type: "text", placeholder: "點「選擇…」，或粘貼備份文件的完整路徑", style: "flex:1" });
-  const i1 = h("input", { type: "password", placeholder: "備份密碼" });
+  const i1 = h("input", { type: "password", placeholder: "備份密碼（.dat 副本填啟動密碼或留空）" });
   const res = h("div", {});
   render(h("h1", {}, "備份"),
     panel("導出備份", h("p", { class: "muted" }, "代號對照表只存在這台電腦上。換電腦、重裝系統以前，一定要先備份，否則以前發出去的結果就還原不回來了。備份文件用你設的密碼加密，換電腦也能恢復。"),
@@ -356,6 +362,7 @@ async function pageBackup() {
         await api("PATCH", "settings", { backup_reminded: true });
         toast("備份好了"); route(); } }, "導出")),
     panel("從備份恢復", h("p", { class: "muted" }, "恢復是「合併」：本機已有的代號保持不變，備份裡多出來的加進來。如果同一個代號在兩邊對應不同的人或公司，會先停下來讓你選。"),
+      h("p", { class: "small muted" }, "也可以選「另存一份自動備份」位置裡的 .dat 副本（只能在這台電腦、這個 Windows 賬號下用；設了啟動密碼的，密碼框填啟動密碼，沒設的留空）。"),
       h("div", { class: "row" }, ip, pickBtn(ip, "backup_import")), h("div", { class: "row" }, i1),
       h("button", { onclick: async () => {
         const body = { path: ip.value.trim().replace(/^"|"$/g, ""), password: i1.value };

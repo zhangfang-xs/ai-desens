@@ -72,3 +72,8 @@ def test_static_has_pick_buttons():
     js = (STATIC / "app.js").read_text("utf-8")
     for purpose in ("backup_export", "backup_import", "list_import"):
         assert f'pickBtn(' in js and f'"{purpose}"' in js
+
+
+def test_static_mirror_setting():
+    js = (STATIC / "app.js").read_text("utf-8")
+    assert "backup_mirror" in js and "mirror_error" in js and "只能在這台電腦" in js

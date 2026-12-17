@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import hotkeys
-from .paths import app_data_dir, default_workspace
+from .paths import app_data_dir, default_workspace, synced_folder_name
 from .types import CATEGORIES
 
 _KW_FILE = Path(__file__).with_name("data") / "header_keywords.json"
@@ -42,6 +42,7 @@ class Settings:
     backup_at: str = ""                  # 上次導出備份的時間
     backup_ref_at: str = ""              # 備份提醒的起點：上次導出備份，或第一次用 1.3.0 的時候
     backup_ref_count: int = -1           # 起點時對照表裡的代號條數
+    backup_mirror: str = ""              # 「另存一份自動備份到」（U 盤、另一個盤）；空＝不另存
 
 
 def _file() -> Path:
@@ -88,6 +89,30 @@ def check_local_url(url: str) -> None:
         raise ValueError("Ollama 地址只能是本機（127.0.0.1 或 localhost）")
 
 
+def _inside(p: Path, root: Path) -> bool:
+    return p == root or root in p.parents or p in root.parents
+
+
+def _check_mirror(s: Settings) -> None:
+    m = Path(s.backup_mirror)
+    if not m.is_absolute():
+        raise ValueError("「另存一份自動備份到」要寫完整路徑，例如 E:\\脫敏備份")
+    m = m.resolve()
+    ws = Path(s.workspace).resolve()
+    rr = Path(s.restore_dir).resolve() if s.restore_dir else ws.parent / "AI脫敏已還原"
+    for root, what in ((ws, "脫敏工作區"), (rr, "還原結果文件夾"), (app_data_dir().resolve(), "程序數據文件夾")):
+        if _inside(m, root):
+            raise ValueError(f"「另存一份自動備份到」不能放在{what}裡面或和它重疊，請選 U 盤或另一個盤")
+    synced = synced_folder_name(m)
+    if synced:
+        raise ValueError(f"「另存一份自動備份到」不能放在「{synced}」同步文件夾裡")
+    try:
+        m.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise ValueError(f"「另存一份自動備份到」這個位置用不了：{e.strerror or e}") from None
+    s.backup_mirror = str(m)
+
+
 def save(s: Settings) -> None:
     check_local_url(s.ollama_url)
     if s.label_style not in ("sc", "tc"):
@@ -99,6 +124,8 @@ def save(s: Settings) -> None:
         ws, rd = Path(s.workspace).resolve(), Path(s.restore_dir).resolve()
         if rd == ws or ws in rd.parents:
             raise ValueError("還原結果不能放在工作區裡面，否則智能體能讀到還原出來的真數據")
+    if s.backup_mirror:
+        _check_mirror(s)
     d = asdict(s)
     d["enabled"] = sorted(s.enabled)
     tmp = _file().with_suffix(".tmp")

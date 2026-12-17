@@ -64,6 +64,7 @@ class App:
             self.vault = Vault.open()
         except VaultLocked:
             self.vault = None
+        self._apply_mirror()
         self.backup_snoozed = False          # 首頁備份提醒按了「知道了」：這次運行裡不再提醒
         self._backup_reference()
         self.jobs: dict[str, dict] = {}
@@ -90,6 +91,10 @@ class App:
 
     def touch(self) -> None:
         self.last_activity = time.time()
+
+    def _apply_mirror(self) -> None:
+        if self.vault is not None:
+            self.vault.mirror_dir = Path(self.settings.backup_mirror) if self.settings.backup_mirror else None
 
     def _backup_reference(self) -> None:
         """第一次用帶備份提醒的版本時，從現在開始算。"""
@@ -131,6 +136,7 @@ class App:
                 raise ApiError(403, "密碼不對") from None
             self.unlocked.set()
             self.unlocked_at = time.time()
+            self._apply_mirror()
             log.info("vault unlocked")
         self._backup_reference()
 
@@ -227,6 +233,7 @@ class App:
                 "tips_seen": self.settings.tips_seen, "backup_reminded": self.settings.backup_reminded,
                 "hotkey_mask": self.settings.hotkey_mask, "hotkey_restore": self.settings.hotkey_restore,
                 "backup_at": self.settings.backup_at,
+                "mirror_error": self.vault.mirror_error if self.vault else None,
                 "backup_due": None if (self.vault is None or self.backup_snoozed) else
                 settings_mod.backup_due(self.settings, self.vault.entry_count(), datetime.now()),
                 "workspace": str(ws), "synced": synced_folder_name(ws),
@@ -245,7 +252,7 @@ class App:
     def patch_settings(self, body: dict) -> dict:
         allowed = {"enabled", "label_style", "workspace", "restore_dir", "mask_dates", "ollama_enabled", "ollama_url",
                    "ollama_model", "idle_minutes", "header_keywords", "tips_seen", "backup_reminded",
-                   "hotkey_mask", "hotkey_restore"}
+                   "hotkey_mask", "hotkey_restore", "backup_mirror"}
         s = settings_mod.load()
         old_keys = (s.hotkey_mask, s.hotkey_restore)
         for k, v in body.items():
@@ -257,6 +264,7 @@ class App:
         except ValueError as e:
             raise ApiError(400, str(e)) from None
         self.settings = s
+        self._apply_mirror()
         if (s.hotkey_mask, s.hotkey_restore) != old_keys:
             from . import install
             try:
