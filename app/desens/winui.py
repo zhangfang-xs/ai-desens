@@ -34,6 +34,7 @@ _u32.SetTimer.restype = ctypes.c_size_t
 _u32.SetTimer.argtypes = [wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p]
 _u32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
 _u32.DestroyWindow.argtypes = [wt.HWND]
+_u32.SetForegroundWindow.argtypes = [wt.HWND]
 _u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
 _u32.SystemParametersInfoW.argtypes = [wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT]
 _u32.KillTimer.argtypes = [wt.HWND, ctypes.c_size_t]
@@ -148,3 +149,55 @@ def toast(text: str, ms: int = 2000) -> int:
         if font:
             _g32.DeleteObject(font)
     return hwnd
+
+
+# ---------- 打開 / 保存文件對話框 ----------
+class _OFN(ctypes.Structure):
+    _fields_ = [("lStructSize", wt.DWORD), ("hwndOwner", wt.HWND), ("hInstance", wt.HINSTANCE),
+                ("lpstrFilter", wt.LPCWSTR), ("lpstrCustomFilter", wt.LPWSTR), ("nMaxCustFilter", wt.DWORD),
+                ("nFilterIndex", wt.DWORD), ("lpstrFile", wt.LPWSTR), ("nMaxFile", wt.DWORD),
+                ("lpstrFileTitle", wt.LPWSTR), ("nMaxFileTitle", wt.DWORD), ("lpstrInitialDir", wt.LPCWSTR),
+                ("lpstrTitle", wt.LPCWSTR), ("Flags", wt.DWORD), ("nFileOffset", wt.WORD),
+                ("nFileExtension", wt.WORD), ("lpstrDefExt", wt.LPCWSTR), ("lCustData", wt.LPARAM),
+                ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", wt.LPCWSTR), ("pvReserved", ctypes.c_void_p),
+                ("dwReserved", wt.DWORD), ("FlagsEx", wt.DWORD)]
+
+
+_OFN_OVERWRITEPROMPT, _OFN_NOCHANGEDIR, _OFN_PATHMUSTEXIST = 0x2, 0x8, 0x800
+_OFN_FILEMUSTEXIST, _OFN_EXPLORER, _OFN_DONTADDTORECENT = 0x1000, 0x80000, 0x2000000
+_WS_EX_TOPMOST_ONLY = 0x00000008
+
+
+def pick_file(save: bool, title: str, filters: list[tuple[str, str]], default_name: str = "") -> str:
+    """彈 Windows 的打開/保存文件對話框，返回選好的完整路徑；取消返回 ""。
+    用一個置頂的隱藏小窗口當主窗口，讓對話框出現在瀏覽器上面。"""
+    cd = ctypes.WinDLL("comdlg32")
+    ole = ctypes.WinDLL("ole32")
+    hr = ole.CoInitializeEx(None, 0x2)              # 對話框要 STA；服務的請求線程是新開的，沒初始化過 COM
+    owner = _u32.CreateWindowExW(_WS_EX_TOPMOST_ONLY | _WS_EX_TOOLWINDOW, "STATIC", "AI 脫敏助手", _WS_POPUP,
+                                 0, 0, 0, 0, None, None, None, None)
+    buf = ctypes.create_unicode_buffer(default_name, 4096)
+    flt = "".join(f"{name}\0{pat}\0" for name, pat in filters + [("所有文件", "*.*")]) + "\0"
+    ext = next((p.split(";")[0].lstrip("*.") for _, p in filters if p.startswith("*.") and "*" not in p[2:]), None)
+    ofn = _OFN()
+    ofn.lStructSize = ctypes.sizeof(_OFN)
+    ofn.hwndOwner = owner
+    ofn.lpstrFilter = flt
+    ofn.nFilterIndex = 1
+    ofn.lpstrFile = ctypes.cast(buf, wt.LPWSTR)
+    ofn.nMaxFile = len(buf)
+    ofn.lpstrTitle = title
+    ofn.lpstrDefExt = ext
+    ofn.Flags = _OFN_EXPLORER | _OFN_NOCHANGEDIR | _OFN_PATHMUSTEXIST | _OFN_DONTADDTORECENT | (
+        _OFN_OVERWRITEPROMPT if save else _OFN_FILEMUSTEXIST)
+    try:
+        if owner:
+            _u32.SetForegroundWindow(owner)
+        fn = cd.GetSaveFileNameW if save else cd.GetOpenFileNameW
+        ok = fn(ctypes.byref(ofn))
+        return buf.value if ok else ""
+    finally:
+        if owner:
+            _u32.DestroyWindow(owner)
+        if hr in (0, 1):                             # S_OK / S_FALSE 才要配對 CoUninitialize
+            ole.CoUninitialize()

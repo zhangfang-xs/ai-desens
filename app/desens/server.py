@@ -73,6 +73,8 @@ class App:
         self.unlocked_at = time.time()
         self.busy = False
         self._stop = threading.Event()
+        self.picker = None                   # 測試時換成假的；None＝真的 Windows 對話框
+        self._picking = threading.Lock()
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
 
@@ -237,6 +239,27 @@ class App:
                 raise ApiError(500, "快捷鍵已保存，但開始菜單裡的快捷方式沒能更新，請重新運行「安裝.cmd」") from None
         return self.settings_dict()
 
+    _PICK = {
+        "backup_export": (True, "把備份保存到", [("脫敏助手備份", "*.bak")]),
+        "backup_import": (False, "選擇備份文件", [("脫敏助手備份", "*.bak;*.dat")]),
+        "list_import": (False, "選擇名單表格", [("表格", "*.xlsx;*.xls;*.csv")]),
+    }
+
+    def pick(self, purpose: str) -> str:
+        if purpose not in self._PICK:
+            raise ApiError(400, "參數不對")
+        save, title, filters = self._PICK[purpose]
+        name = f"AI脫敏助手-對照表備份-{datetime.now():%Y%m%d}.bak" if purpose == "backup_export" else ""
+        if not self._picking.acquire(blocking=False):
+            raise ApiError(409, "已經打開了一個選擇窗口，請先在那個窗口裡選好或取消")
+        try:
+            if self.picker is not None:
+                return self.picker(save, title, filters, name)
+            from . import winui
+            return winui.pick_file(save, title, filters, name)
+        finally:
+            self._picking.release()
+
     def text_mask(self, text: str) -> dict:
         v = self.need_vault()
         with self.lock:
@@ -398,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
             if Path(target).exists():
                 _open(target)
             return {"ok": True}
+        if path == "pick" and method == "POST":
+            return {"path": app.pick(body.get("purpose") or "")}
         if path == "text/mask" and method == "POST":
             return app.text_mask(body.get("text", ""))
         if path == "text/restore" and method == "POST":

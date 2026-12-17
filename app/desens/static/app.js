@@ -42,6 +42,13 @@ async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast("已複製"); }
   catch { toast("複製失敗，請手動選中複製"); }
 }
+// 「選擇…」：由本機服務彈出 Windows 的選文件窗口，選好的路徑填進輸入框（手打路徑照樣可以）
+function pickBtn(input, purpose) {
+  return h("button", { type: "button", onclick: async e => {
+    e.target.disabled = true;
+    try { const r = await api("POST", "pick", { purpose }); if (r.path) input.value = r.path; }
+    finally { e.target.disabled = false; } } }, "選擇…");
+}
 function panel(title, ...kids) { return h("section", { class: "panel" }, title ? h("h2", {}, title) : null, ...kids); }
 function banner(kind, ...kids) { return h("div", { class: "banner " + kind }, ...kids); }
 function render(...nodes) { main.replaceChildren(...nodes.filter(n => n != null && n !== false)); }
@@ -242,7 +249,7 @@ async function pageLists(tab) {
     const items = (data.names[tab] || []);
     const learned = ((data.learned || {})[tab] || []);
     const ta = h("textarea", { placeholder: "一行一個" , style: "min-height:110px" });
-    const path = h("input", { type: "text", placeholder: "表格文件的完整路徑（文件上按 Shift+右鍵 →「複製為路徑」）" });
+    const path = h("input", { type: "text", placeholder: "點「選擇…」，或粘貼表格文件的完整路徑", style: "flex:1" });
     const col = h("input", { type: "text", placeholder: "列：表頭文字（如 客户名称）或列字母（如 B）" });
     const sheet = h("input", { type: "text", placeholder: "工作表名（可不填，默認第一個）" });
     body = h("div", {},
@@ -263,7 +270,7 @@ async function pageLists(tab) {
             await api("POST", "lists/allow", { word: x }); route(); } }, "不換")))) :
           h("p", { class: "muted" }, "還沒有。")),
       panel("從表格導入",
-        h("div", { class: "row" }, path), h("div", { class: "row" }, col, sheet),
+        h("div", { class: "row" }, path, pickBtn(path, "list_import")), h("div", { class: "row" }, col, sheet),
         h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
           const r = await api("POST", "lists/import", { path: path.value.trim().replace(/^"|"$/g, ""), column: col.value.trim(),
             sheet: sheet.value.trim(), category: tab });
@@ -326,22 +333,22 @@ async function pageSettings() {
 
 // ---------- 備份 ----------
 async function pageBackup() {
-  const ep = h("input", { type: "text", placeholder: "備份文件保存到哪裡，例如 D:\\備份\\脫敏對照表.bak", style: "width:100%" });
+  const ep = h("input", { type: "text", placeholder: "點「選擇…」選保存位置，或粘貼完整路徑，例如 D:\\備份\\脫敏對照表.bak", style: "flex:1" });
   const e1 = h("input", { type: "password", placeholder: "備份密碼" });
   const e2 = h("input", { type: "password", placeholder: "再輸一次" });
-  const ip = h("input", { type: "text", placeholder: "備份文件的完整路徑", style: "width:100%" });
+  const ip = h("input", { type: "text", placeholder: "點「選擇…」，或粘貼備份文件的完整路徑", style: "flex:1" });
   const i1 = h("input", { type: "password", placeholder: "備份密碼" });
   const res = h("div", {});
   render(h("h1", {}, "備份"),
     panel("導出備份", h("p", { class: "muted" }, "代號對照表只存在這台電腦上。換電腦、重裝系統以前，一定要先備份，否則以前發出去的結果就還原不回來了。備份文件用你設的密碼加密，換電腦也能恢復。"),
-      h("div", { class: "row" }, ep), h("div", { class: "row" }, e1, e2),
+      h("div", { class: "row" }, ep, pickBtn(ep, "backup_export")), h("div", { class: "row" }, e1, e2),
       h("button", { class: "primary", onclick: async () => {
         if (!e1.value || e1.value !== e2.value) { toast("兩次密碼要一樣，且不能為空"); return; }
         await api("POST", "backup/export", { path: ep.value.trim().replace(/^"|"$/g, ""), password: e1.value });
         await api("PATCH", "settings", { backup_reminded: true });
         toast("備份好了"); } }, "導出")),
     panel("從備份恢復", h("p", { class: "muted" }, "恢復是「合併」：本機已有的代號保持不變，備份裡多出來的加進來。如果同一個代號在兩邊對應不同的人或公司，會先停下來讓你選。"),
-      h("div", { class: "row" }, ip), h("div", { class: "row" }, i1),
+      h("div", { class: "row" }, ip, pickBtn(ip, "backup_import")), h("div", { class: "row" }, i1),
       h("button", { onclick: async () => {
         const body = { path: ip.value.trim().replace(/^"|"$/g, ""), password: i1.value };
         const show = r => res.replaceChildren(r.changed && r.changed.length

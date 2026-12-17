@@ -66,3 +66,9 @@ def test_app_js_syntax():
 def test_static_mentions_hotkeys():
     js = (STATIC / "app.js").read_text("utf-8")
     assert "hotkey_mask" in js and "hotkey_restore" in js and "剪貼板" in js
+
+
+def test_static_has_pick_buttons():
+    js = (STATIC / "app.js").read_text("utf-8")
+    for purpose in ("backup_export", "backup_import", "list_import"):
+        assert f'pickBtn(' in js and f'"{purpose}"' in js
