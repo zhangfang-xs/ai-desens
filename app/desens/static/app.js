@@ -42,6 +42,13 @@ async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast("已複製"); }
   catch { toast("複製失敗，請手動選中複製"); }
 }
+// 「選擇…」：由本機服務彈出 Windows 的選文件窗口，選好的路徑填進輸入框（手打路徑照樣可以）
+function pickBtn(input, purpose) {
+  return h("button", { type: "button", onclick: async e => {
+    e.target.disabled = true;
+    try { const r = await api("POST", "pick", { purpose }); if (r.path) input.value = r.path; }
+    finally { e.target.disabled = false; } } }, "選擇…");
+}
 function panel(title, ...kids) { return h("section", { class: "panel" }, title ? h("h2", {}, title) : null, ...kids); }
 function banner(kind, ...kids) { return h("div", { class: "banner " + kind }, ...kids); }
 function render(...nodes) { main.replaceChildren(...nodes.filter(n => n != null && n !== false)); }
@@ -81,12 +88,22 @@ async function pageHome() {
   render(
     h("h1", {}, "AI 脫敏助手"),
     STATUS.tips_seen ? null : tipsPanel(),
+    STATUS.backup_due ? banner("warn",
+      STATUS.backup_due.added > 200 && STATUS.backup_due.days <= 30
+        ? "上次備份以來新加了 " + STATUS.backup_due.added + " 個代號，建議現在備份一次。"
+        : (STATUS.backup_at ? "已經 " + STATUS.backup_due.days + " 天沒備份了" : "已經 " + STATUS.backup_due.days + " 天沒有記錄到備份") +
+          "，這期間新加了 " + STATUS.backup_due.added + " 個代號。對照表只存在這台電腦上，電腦壞了以前的結果就還原不回來。",
+      " ", h("a", { href: "#/backup" }, "去備份"), " ",
+      h("button", { class: "link", onclick: async () => { await api("POST", "backup/snooze", {}); route(); } }, "知道了")) : null,
+    STATUS.mirror_error ? banner("bad", STATUS.mirror_error + "。請檢查 U 盤是否插著，或到「設置」裡換一個位置。") : null,
     STATUS.synced ? banner("warn", "工作區在「" + STATUS.synced + "」同步文件夾裡，還原出來的真數據會被傳到網盤。建議到「設置」裡換一個位置。") : null,
     panel("怎麼用",
       h("ol", {},
         h("li", {}, "在文件上右鍵 →「顯示更多選項」→「脫敏給 AI」，或者把文件拖到桌面上的「脫敏給 AI」圖標上。"),
         h("li", {}, "看一眼「這次換了什麼」，把副本拖給智能體。"),
-        h("li", {}, "AI 改好的文件右鍵「還原（AI 脫敏助手）」，或拖到桌面「還原」圖標上；對話框裡的文字到「文字脫敏 / 還原」頁粘貼還原。")),
+        h("li", {}, "AI 改好的文件右鍵「還原（AI 脫敏助手）」，或拖到桌面「還原」圖標上；對話框裡的文字到「文字脫敏 / 還原」頁粘貼還原。"),
+        h("li", {}, "只是一段文字：複製後按 " + (STATUS.hotkey_mask || "（沒設快捷鍵）") + "，剪貼板裡的文字就換好了，直接粘貼給 AI；" +
+          "AI 的回覆複製後按 " + (STATUS.hotkey_restore || "（沒設快捷鍵）") + " 換回真名。快捷鍵可以在「設置」裡改。")),
       h("div", { class: "row" },
         h("span", { class: "muted" }, "工作區："), h("span", { class: "path" }, STATUS.workspace),
         h("button", { onclick: () => api("POST", "open", { what: "workspace" }) }, "打開工作區")),
@@ -240,7 +257,7 @@ async function pageLists(tab) {
     const items = (data.names[tab] || []);
     const learned = ((data.learned || {})[tab] || []);
     const ta = h("textarea", { placeholder: "一行一個" , style: "min-height:110px" });
-    const path = h("input", { type: "text", placeholder: "表格文件的完整路徑（文件上按 Shift+右鍵 →「複製為路徑」）" });
+    const path = h("input", { type: "text", placeholder: "點「選擇…」，或粘貼表格文件的完整路徑", style: "flex:1" });
     const col = h("input", { type: "text", placeholder: "列：表頭文字（如 客户名称）或列字母（如 B）" });
     const sheet = h("input", { type: "text", placeholder: "工作表名（可不填，默認第一個）" });
     body = h("div", {},
@@ -261,7 +278,7 @@ async function pageLists(tab) {
             await api("POST", "lists/allow", { word: x }); route(); } }, "不換")))) :
           h("p", { class: "muted" }, "還沒有。")),
       panel("從表格導入",
-        h("div", { class: "row" }, path), h("div", { class: "row" }, col, sheet),
+        h("div", { class: "row" }, path, pickBtn(path, "list_import")), h("div", { class: "row" }, col, sheet),
         h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
           const r = await api("POST", "lists/import", { path: path.value.trim().replace(/^"|"$/g, ""), column: col.value.trim(),
             sheet: sheet.value.trim(), category: tab });
@@ -283,6 +300,9 @@ async function pageSettings() {
   const oll = h("input", { type: "checkbox", checked: s.ollama_enabled });
   const ollUrl = h("input", { type: "text", value: s.ollama_url });
   const ollModel = h("input", { type: "text", value: s.ollama_model, placeholder: "例如 qwen2.5:3b" });
+  const mirror = h("input", { type: "text", value: s.backup_mirror, placeholder: "例如 E:\\脫敏備份；不填＝不另存", style: "width:100%" });
+  const hkMask = h("input", { type: "text", value: s.hotkey_mask, placeholder: "例如 Ctrl+Alt+D；留空＝不要" });
+  const hkRestore = h("input", { type: "text", value: s.hotkey_restore, placeholder: "例如 Ctrl+Alt+R；留空＝不要" });
   const pwOld = h("input", { type: "password", placeholder: "原密碼（沒設過就不填）" });
   const pwNew = h("input", { type: "password", placeholder: "新密碼（留空表示關閉）" });
   const pwNew2 = h("input", { type: "password", placeholder: "再輸一次新密碼" });
@@ -292,10 +312,18 @@ async function pageSettings() {
       h("label", { class: "row" }, dates, "日期也換"),
       h("div", { class: "small muted" }, "不建議打開「日期也換」：換掉日期以後，AI 就沒法按月份、按日期算了。金額始終不換。")),
     panel("代號樣式", style),
+    panel("剪貼板快捷鍵",
+      h("div", { class: "row" }, "剪貼板脫敏", hkMask), h("div", { class: "row" }, "剪貼板還原", hkRestore),
+      h("div", { class: "small muted" }, "複製一段文字後按快捷鍵，剪貼板裡的文字就換好了。要按住兩個鍵（Ctrl、Alt、Shift 裡任選兩個）再加一個字母或數字。" +
+        "快捷鍵放在開始菜單「AI 脫敏助手」文件夾的兩個快捷方式上，刪掉它們快捷鍵就不管用了。")),
     panel("脫敏工作區", ws, s.synced ? banner("warn", "這個位置在「" + s.synced + "」同步文件夾裡，還原出來的真數據會被傳到網盤。") : null,
       h("div", { class: "small muted" }, "脫敏副本放在這裡，讓智能體只在這裡幹活。不要放在 OneDrive、百度網盤等會同步的文件夾裡。")),
     panel("還原結果放在", rd, s.restore_synced ? banner("warn", "這個位置在「" + s.restore_synced + "」同步文件夾裡，還原出來的真數據會被傳到網盤。") : null,
       h("div", { class: "small muted" }, "還原出來的是真數據，所以放在工作區外面，不能放在工作區裡面。不填就用工作區旁邊的「AI脫敏已還原」。")),
+    panel("另存一份自動備份到（可選）", mirror,
+      STATUS.mirror_error ? banner("bad", STATUS.mirror_error) : null,
+      h("div", { class: "small muted" }, "每次對照表有變化，把加密的對照表另存一份到這裡（比如 U 盤或另一個盤），保留最近 5 份，用來防對照表文件被誤刪或損壞。" +
+        "這份副本只能在這台電腦、這個 Windows 賬號下打開；換電腦、重裝系統要用「備份」頁的「導出備份」（用密碼加密）。不能放在工作區、還原結果文件夾或網盤同步文件夾裡。")),
     panel("本機小模型（可選）",
       h("label", { class: "row" }, oll, "用本機 Ollama 補抓正文裡漏掉的人名、公司名（只標黃讓你確認，不直接換）"),
       h("div", { class: "row" }, "地址", ollUrl, "模型", ollModel),
@@ -303,6 +331,7 @@ async function pageSettings() {
     h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
       const enabled = cats.map(l => l.querySelector("input")).filter(i => i.checked).map(i => i.value);
       await api("PATCH", "settings", { enabled, label_style: style.value, workspace: ws.value.trim(), restore_dir: rd.value.trim(), mask_dates: dates.checked,
+        hotkey_mask: hkMask.value.trim(), hotkey_restore: hkRestore.value.trim(), backup_mirror: mirror.value.trim().replace(/^"|"$/g, ""),
         ollama_enabled: oll.checked, ollama_url: ollUrl.value.trim(), ollama_model: ollModel.value.trim() });
       toast("已保存"); route(); } }, "保存設置")),
     panel("啟動密碼",
@@ -317,22 +346,25 @@ async function pageSettings() {
 
 // ---------- 備份 ----------
 async function pageBackup() {
-  const ep = h("input", { type: "text", placeholder: "備份文件保存到哪裡，例如 D:\\備份\\脫敏對照表.bak", style: "width:100%" });
+  const ep = h("input", { type: "text", placeholder: "點「選擇…」選保存位置，或粘貼完整路徑，例如 D:\\備份\\脫敏對照表.bak", style: "flex:1" });
   const e1 = h("input", { type: "password", placeholder: "備份密碼" });
   const e2 = h("input", { type: "password", placeholder: "再輸一次" });
-  const ip = h("input", { type: "text", placeholder: "備份文件的完整路徑", style: "width:100%" });
-  const i1 = h("input", { type: "password", placeholder: "備份密碼" });
+  const ip = h("input", { type: "text", placeholder: "點「選擇…」，或粘貼備份文件的完整路徑", style: "flex:1" });
+  const i1 = h("input", { type: "password", placeholder: "備份密碼（.dat 副本填啟動密碼或留空）" });
   const res = h("div", {});
   render(h("h1", {}, "備份"),
     panel("導出備份", h("p", { class: "muted" }, "代號對照表只存在這台電腦上。換電腦、重裝系統以前，一定要先備份，否則以前發出去的結果就還原不回來了。備份文件用你設的密碼加密，換電腦也能恢復。"),
-      h("div", { class: "row" }, ep), h("div", { class: "row" }, e1, e2),
+      h("p", {}, "上次備份：", STATUS.backup_at ? STATUS.backup_at.replace("T", " ") : h("strong", {}, "沒有記錄"),
+        STATUS.backup_at ? null : h("span", { class: "small muted" }, "（1.3.0 以前導出的備份不記時間）")),
+      h("div", { class: "row" }, ep, pickBtn(ep, "backup_export")), h("div", { class: "row" }, e1, e2),
       h("button", { class: "primary", onclick: async () => {
         if (!e1.value || e1.value !== e2.value) { toast("兩次密碼要一樣，且不能為空"); return; }
         await api("POST", "backup/export", { path: ep.value.trim().replace(/^"|"$/g, ""), password: e1.value });
         await api("PATCH", "settings", { backup_reminded: true });
-        toast("備份好了"); } }, "導出")),
+        toast("備份好了"); route(); } }, "導出")),
     panel("從備份恢復", h("p", { class: "muted" }, "恢復是「合併」：本機已有的代號保持不變，備份裡多出來的加進來。如果同一個代號在兩邊對應不同的人或公司，會先停下來讓你選。"),
-      h("div", { class: "row" }, ip), h("div", { class: "row" }, i1),
+      h("p", { class: "small muted" }, "也可以選「另存一份自動備份」位置裡的 .dat 副本（只能在這台電腦、這個 Windows 賬號下用；設了啟動密碼的，密碼框填啟動密碼，沒設的留空）。"),
+      h("div", { class: "row" }, ip, pickBtn(ip, "backup_import")), h("div", { class: "row" }, i1),
       h("button", { onclick: async () => {
         const body = { path: ip.value.trim().replace(/^"|"$/g, ""), password: i1.value };
         const show = r => res.replaceChildren(r.changed && r.changed.length

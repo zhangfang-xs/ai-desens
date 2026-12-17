@@ -17,6 +17,7 @@ from .winsec import aes_gcm_decrypt, aes_gcm_encrypt, dpapi_protect, dpapi_unpro
 _MAGIC = b"DSV1"
 _BAK_MAGIC = b"DSB1"
 _KEEP_BACKUPS = 5
+MIRROR_PREFIX = "AI脫敏助手-對照表-"
 
 
 def _replace(src: Path, dst: Path) -> None:
@@ -65,6 +66,10 @@ class Vault:
         self._purge_backups = False
         self.recovered_from: str | None = None               # 主文件壞了、從備份打開時記下備份名
         self._migrations: set[str] = set()                   # 做過的一次性遷移
+        self.mirror_dir: Path | None = None                  # 設置裡的「另存一份自動備份到」
+        self.mirror_error: str | None = None
+        self._mirror_seen: set[str] = set()                  # 另存過副本的所有文件夾（改密碼時都要清）
+        self._mirror_purge: set[str] = set()                 # 改了密碼、還沒清掉舊副本的文件夾（U 盤拔著時留到下次）
 
     # ---------- 打開 / 保存 ----------
     @classmethod
@@ -116,6 +121,8 @@ class Vault:
             self._put_abbr(a["cat"], a["num"], a["display"])
         self._report_salt = bytes.fromhex(d.get("report_salt", "")) or self._report_salt
         self._migrations = set(d.get("migrations", []))
+        self._mirror_seen = set(d.get("mirror_seen", []))
+        self._mirror_purge = set(d.get("mirror_purge", []))
 
     def _to_json(self) -> dict:
         return {
@@ -129,10 +136,14 @@ class Vault:
             "abbr": [{"cat": c, "num": n, "display": a["display"]} for (c, n), a in sorted(self._abbr.items())],
             "report_salt": self._report_salt.hex(),
             "migrations": sorted(self._migrations),
+            "mirror_seen": sorted(self._mirror_seen),
+            "mirror_purge": sorted(self._mirror_purge),
         }
 
     def save(self) -> None:
         with self._lock:
+            if self.mirror_dir:
+                self._mirror_seen.add(str(self.mirror_dir))
             payload = json.dumps(self._to_json(), ensure_ascii=False).encode("utf-8")
             if self._password is None:
                 body = b"\x00" + dpapi_protect(payload)
@@ -156,6 +167,59 @@ class Vault:
                         _replace(src, self.path.with_name(f"{self.path.name}.bak{i + 1}"))
                 shutil.copy2(self.path, self.path.with_name(f"{self.path.name}.bak1"))
             _replace(tmp, self.path)
+            self._mirror()
+
+    @staticmethod
+    def _wipe_copies(d: Path) -> None:
+        for pat in ("*.dat", "*.dat.tmp"):
+            for p in d.glob(MIRROR_PREFIX + pat):
+                p.unlink(missing_ok=True)
+
+    def _purge_old_copies(self) -> None:
+        """改了密碼：所有另存位置裡的舊副本（舊方式加密，可能只有 DPAPI）都要刪。拔著的 U 盤留到插回來再刪。"""
+        for s in sorted(self._mirror_purge):
+            d = Path(s)
+            try:
+                if d.is_dir():
+                    self._wipe_copies(d)
+                    self._mirror_purge.discard(s)
+                elif d.parent.is_dir():              # 盤在、文件夾被刪了：沒東西可清
+                    self._mirror_purge.discard(s)
+            except OSError:
+                pass
+
+    def _mirror(self) -> None:
+        """把加密的對照表另存一份到別的位置（保留最近 5 份）。失敗不影響保存，只記下原因。"""
+        self._purge_old_copies()
+        d = self.mirror_dir
+        if not d:
+            self.mirror_error = None
+            return
+        d = Path(d)
+        if str(d) in self._mirror_purge:             # 舊副本還沒刪掉之前不往這裡寫（盤不在，本來也寫不了）
+            self.mirror_error = f"上次沒能另存到 {d}：找不到這個位置（U 盤沒插？）"
+            return
+        try:
+            d.mkdir(exist_ok=True)                   # 只建最後一層：盤符或上一層不在（U 盤拔了）就算失敗
+            for p in d.glob(MIRROR_PREFIX + "*.dat.tmp"):
+                p.unlink(missing_ok=True)            # 上次寫到一半留下的
+            import datetime as _dt
+            stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+            dst, i = d / f"{MIRROR_PREFIX}{stamp}.dat", 2
+            while dst.exists():
+                dst, i = d / f"{MIRROR_PREFIX}{stamp}-{i}.dat", i + 1
+            tmp = dst.with_name(dst.name + ".tmp")
+            shutil.copyfile(self.path, tmp)
+            _replace(tmp, dst)
+            old = sorted(d.glob(MIRROR_PREFIX + "*.dat"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+            for p in old[_KEEP_BACKUPS:]:
+                p.unlink(missing_ok=True)
+            self.mirror_error = None
+        except OSError as e:
+            self.mirror_error = f"上次沒能另存到 {d}：{e.strerror or type(e).__name__}"
+
+    def entry_count(self) -> int:
+        return len(self._entries)
 
     # ---------- 密碼 ----------
     @property
@@ -167,6 +231,7 @@ class Vault:
             self._password = new or None
             self._report_key = None
             self._purge_backups = True
+            self._mirror_purge |= self._mirror_seen | ({str(self.mirror_dir)} if self.mirror_dir else set())
 
     def check_password(self, pw: str | None) -> bool:
         return self._password is None or pw == self._password
@@ -372,16 +437,31 @@ class Vault:
         payload = json.dumps(self._to_json(), ensure_ascii=False).encode("utf-8")
         Path(dest).write_bytes(_BAK_MAGIC + salt + aes_gcm_encrypt(pbkdf2_sha256(password, salt), payload))
 
+    @staticmethod
+    def _read_copy(src: Path, password: str) -> dict:
+        other = Vault(src)
+        try:
+            other._read(src, password or None)
+        except VaultLocked:
+            raise WrongPassword() from None
+        except (ValueError, KeyError):
+            raise ValueError("這份副本打不開：它只能在做它的那台電腦、那個 Windows 賬號下打開，或者文件壞了。"
+                             "換電腦請用「導出備份」做的 .bak 文件") from None
+        return other._to_json()
+
     def import_backup(self, src: Path, password: str, mode: str = "merge") -> list[tuple[str, str, str, str]]:
         """合併備份。mode="merge"：有衝突（同一編號是不同的人/公司）就什麼都不改，拋 BackupConflict；
         mode="replace"：以備份為準，本機衝突的條目換新編號，返回 [(類別, 原文, 舊代號, 新代號)]。"""
         raw = Path(src).read_bytes()
-        if raw[:4] != _BAK_MAGIC:
+        if raw[:4] == _MAGIC:                       # 「另存一份」的本機加密副本
+            d = self._read_copy(Path(src), password)
+        elif raw[:4] != _BAK_MAGIC:
             raise ValueError("不是 AI 脫敏助手的備份文件")
-        try:
-            d = json.loads(aes_gcm_decrypt(pbkdf2_sha256(password, raw[4:20]), raw[20:]).decode("utf-8"))
-        except ValueError:
-            raise WrongPassword() from None
+        else:
+            try:
+                d = json.loads(aes_gcm_decrypt(pbkdf2_sha256(password, raw[4:20]), raw[20:]).decode("utf-8"))
+            except ValueError:
+                raise WrongPassword() from None
         bak = sorted(d.get("entries", []), key=lambda x: (x["cat"], x["num"]))
         with self._lock:
             conflicts = []

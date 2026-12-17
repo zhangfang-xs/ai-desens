@@ -61,3 +61,19 @@ def test_app_js_syntax():
         pytest.skip("沒有 node")
     r = subprocess.run([node, "--check", str(STATIC / "app.js")], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+def test_static_mentions_hotkeys():
+    js = (STATIC / "app.js").read_text("utf-8")
+    assert "hotkey_mask" in js and "hotkey_restore" in js and "剪貼板" in js
+
+
+def test_static_has_pick_buttons():
+    js = (STATIC / "app.js").read_text("utf-8")
+    for purpose in ("backup_export", "backup_import", "list_import"):
+        assert f'pickBtn(' in js and f'"{purpose}"' in js
+
+
+def test_static_mirror_setting():
+    js = (STATIC / "app.js").read_text("utf-8")
+    assert "backup_mirror" in js and "mirror_error" in js and "只能在這台電腦" in js

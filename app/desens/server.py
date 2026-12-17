@@ -64,6 +64,9 @@ class App:
             self.vault = Vault.open()
         except VaultLocked:
             self.vault = None
+        self._apply_mirror()
+        self.backup_snoozed = False          # 首頁備份提醒按了「知道了」：這次運行裡不再提醒
+        self._backup_reference()
         self.jobs: dict[str, dict] = {}
         self.q: "queue.Queue[str]" = queue.Queue()
         self.unlocked = threading.Event()
@@ -73,6 +76,8 @@ class App:
         self.unlocked_at = time.time()
         self.busy = False
         self._stop = threading.Event()
+        self.picker = None                   # 測試時換成假的；None＝真的 Windows 對話框
+        self._picking = threading.Lock()
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
 
@@ -86,6 +91,58 @@ class App:
 
     def touch(self) -> None:
         self.last_activity = time.time()
+
+    def _apply_mirror(self) -> None:
+        if self.vault is not None:
+            self.vault.mirror_dir = Path(self.settings.backup_mirror) if self.settings.backup_mirror else None
+
+    def _backup_reference(self) -> None:
+        """第一次用帶備份提醒的版本時，從現在開始算。"""
+        if self.vault is None or self.settings.backup_ref_at:
+            return
+        s = settings_mod.load()
+        s.backup_ref_at = datetime.now().isoformat(timespec="seconds")
+        s.backup_ref_count = self.vault.entry_count()
+        try:
+            settings_mod.save(s)
+        except (OSError, ValueError):
+            return
+        self.settings = s
+
+    def backup_exported(self) -> None:
+        s = settings_mod.load()
+        s.backup_at = s.backup_ref_at = datetime.now().isoformat(timespec="seconds")
+        s.backup_ref_count = self.need_vault().entry_count()
+        s.backup_reminded = True
+        self._save_settings(s)
+
+    def backup_imported(self, added: int) -> None:
+        """從備份恢復進來的代號本來就在那份備份裡，不算「新加了沒備份的」。"""
+        s = settings_mod.load()
+        if s.backup_ref_count >= 0 and added > 0:
+            s.backup_ref_count += added
+            self._save_settings(s)
+
+    def _save_settings(self, s) -> None:
+        try:
+            settings_mod.save(s)
+        except (OSError, ValueError):
+            log.warning("save settings failed")
+            return
+        self.settings = s
+
+    def _locked(self):
+        """文字脫敏/還原：後台正在處理一批文件時不要一直等，直接告訴用戶。"""
+        app = self
+
+        class _Ctx:
+            def __enter__(self):
+                if not app.lock.acquire(timeout=8):
+                    raise ApiError(409, "後台正在處理文件，等處理完再試")
+
+            def __exit__(self, *a):
+                app.lock.release()
+        return _Ctx()
 
     def need_vault(self) -> Vault:
         if self.vault is None:
@@ -106,7 +163,9 @@ class App:
                 raise ApiError(403, "密碼不對") from None
             self.unlocked.set()
             self.unlocked_at = time.time()
+            self._apply_mirror()
             log.info("vault unlocked")
+        self._backup_reference()
 
     def check_relock(self, now: float | None = None) -> None:
         """設了啟動密碼時，解鎖後最多保持 relock_minutes 分鐘（不管有沒有在用），到時重新上鎖。"""
@@ -199,6 +258,11 @@ class App:
                 "idle_seconds": round(time.time() - self.last_activity),
                 "has_password": bool(self.vault and self.vault.has_password),
                 "tips_seen": self.settings.tips_seen, "backup_reminded": self.settings.backup_reminded,
+                "hotkey_mask": self.settings.hotkey_mask, "hotkey_restore": self.settings.hotkey_restore,
+                "backup_at": self.settings.backup_at,
+                "mirror_error": self.vault.mirror_error if self.vault else None,
+                "backup_due": None if (self.vault is None or self.backup_snoozed) else
+                settings_mod.backup_due(self.settings, self.vault.entry_count(), datetime.now()),
                 "workspace": str(ws), "synced": synced_folder_name(ws),
                 "restore_root": str(batch.restore_root(self.settings))}
 
@@ -214,22 +278,56 @@ class App:
 
     def patch_settings(self, body: dict) -> dict:
         allowed = {"enabled", "label_style", "workspace", "restore_dir", "mask_dates", "ollama_enabled", "ollama_url",
-                   "ollama_model", "idle_minutes", "header_keywords", "tips_seen", "backup_reminded"}
+                   "ollama_model", "idle_minutes", "header_keywords", "tips_seen", "backup_reminded",
+                   "hotkey_mask", "hotkey_restore", "backup_mirror"}
         s = settings_mod.load()
+        old_keys = (s.hotkey_mask, s.hotkey_restore)
+        old_mirror = s.backup_mirror
         for k, v in body.items():
             if k not in allowed:
                 raise ApiError(400, f"不能改 {k}")
             setattr(s, k, set(v) if k == "enabled" else v)
         try:
+            if s.backup_mirror and s.backup_mirror != old_mirror:
+                settings_mod.check_mirror(s)
             settings_mod.save(s)
         except ValueError as e:
             raise ApiError(400, str(e)) from None
         self.settings = s
+        self._apply_mirror()
+        if (s.hotkey_mask, s.hotkey_restore) != old_keys:
+            from . import install
+            try:
+                install.apply_hotkeys(s.hotkey_mask, s.hotkey_restore)
+            except OSError:
+                log.warning("rewrite hotkey shortcuts failed")
+                raise ApiError(500, "快捷鍵已保存，但開始菜單裡的快捷方式沒能更新，請重新運行「安裝.cmd」") from None
         return self.settings_dict()
+
+    _PICK = {
+        "backup_export": (True, "把備份保存到", [("脫敏助手備份", "*.bak")]),
+        "backup_import": (False, "選擇備份文件", [("脫敏助手備份", "*.bak;*.dat")]),
+        "list_import": (False, "選擇名單表格", [("表格", "*.xlsx;*.xls;*.csv")]),
+    }
+
+    def pick(self, purpose: str) -> str:
+        if purpose not in self._PICK:
+            raise ApiError(400, "參數不對")
+        save, title, filters = self._PICK[purpose]
+        name = f"AI脫敏助手-對照表備份-{datetime.now():%Y%m%d}.bak" if purpose == "backup_export" else ""
+        if not self._picking.acquire(blocking=False):
+            raise ApiError(409, "已經打開了一個選擇窗口，請先在那個窗口裡選好或取消")
+        try:
+            if self.picker is not None:
+                return self.picker(save, title, filters, name)
+            from . import winui
+            return winui.pick_file(save, title, filters, name)
+        finally:
+            self._picking.release()
 
     def text_mask(self, text: str) -> dict:
         v = self.need_vault()
-        with self.lock:
+        with self._locked():
             m = MaskSession(v, batch.build_context(v, self.settings), self.settings.label_style)
             out = m.text(text or "", "粘貼的文字")
             v.save()
@@ -240,7 +338,8 @@ class App:
 
     def text_restore(self, text: str) -> dict:
         r = RestoreSession(self.need_vault())
-        out = r.text(text or "", "粘貼的文字")
+        with self._locked():
+            out = r.text(text or "", "粘貼的文字")
         return {"text": out, "count": r.count, "unknown": sorted(r.unknown)}
 
 
@@ -388,6 +487,8 @@ class Handler(BaseHTTPRequestHandler):
             if Path(target).exists():
                 _open(target)
             return {"ok": True}
+        if path == "pick" and method == "POST":
+            return {"path": app.pick(body.get("purpose") or "")}
         if path == "text/mask" and method == "POST":
             return app.text_mask(body.get("text", ""))
         if path == "text/restore" and method == "POST":
@@ -447,9 +548,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "backup/export" and method == "POST":
             v = app.need_vault()
             v.export_backup(Path(body["path"]), body.get("password") or "")
+            app.backup_exported()
+            return {"ok": True}
+        if path == "backup/snooze" and method == "POST":
+            app.backup_snoozed = True
             return {"ok": True}
         if path == "backup/import" and method == "POST":
             v = app.need_vault()
+            before = v.entry_count()
             try:
                 with app.lock:
                     changed = v.import_backup(Path(body["path"]), body.get("password") or "",
@@ -459,6 +565,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(403, "備份密碼不對") from None
             except BackupConflict as e:
                 return {"ok": False, "conflicts": [list(x) for x in e.conflicts]}
+            app.backup_imported(v.entry_count() - before)
             return {"ok": True, "changed": [list(x) for x in changed]}
         raise ApiError(404, "沒有這個接口")
 

@@ -3,6 +3,7 @@
     pythonw -m desens mask <文件或文件夾...>
     pythonw -m desens restore <文件或文件夾...>
     pythonw -m desens ui
+    pythonw -m desens clip mask|restore （開始菜單「剪貼板脫敏/還原」的快捷鍵調用）
     pythonw -m desens serve            （內部用：常駐服務）
     python  -m desens install | uninstall [--remove-data]
 """
@@ -14,6 +15,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -87,12 +89,88 @@ def ensure_server(timeout: float = 10) -> dict:
     raise RuntimeError("服務沒有啟動")
 
 
-def _post(info: dict, path: str, body: dict) -> dict:
+def _post(info: dict, path: str, body: dict, timeout: float = 10) -> dict:
     req = urllib.request.Request(f"http://127.0.0.1:{info['port']}{path}", method="POST",
                                  data=json.dumps(body).encode("utf-8"),
                                  headers={"X-Desens-Token": info["token"], "Content-Type": "application/json"})
-    with _OPENER.open(req, timeout=10) as r:
+    with _OPENER.open(req, timeout=timeout) as r:
         return json.loads(r.read())
+
+
+def _open_ui(frag: str = "home") -> bool:
+    try:
+        info = ensure_server()
+    except Exception:  # noqa: BLE001
+        _message("AI 脫敏助手的後台服務沒能啟動，請稍後再試。")
+        return False
+    os.startfile(f"http://127.0.0.1:{info['port']}/?t={info['token']}#/{frag}")  # noqa: S606
+    return True
+
+
+def _server_post(path: str, body: dict) -> tuple[int, dict | None]:
+    info = ensure_server()
+    try:
+        return 200, _post(info, path, body, timeout=60)
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+def clip(action: str, get=None, put=None, say=None, post=None) -> str:
+    """把剪貼板裡的文字脫敏/還原後寫回剪貼板，右下角提示換了幾處。返回提示文字。剪貼板內容不寫日誌。"""
+    from . import winui
+    get, put, say = get or winui.get_text, put or winui.set_text, say or winui.toast
+    post = post or _server_post
+    try:
+        text = get()
+    except winui.ClipboardBusy:
+        msg = "剪貼板被別的程序佔著，請再按一次"
+    else:
+        if not text or not text.strip():
+            msg = "剪貼板裡沒有文字"
+        else:
+            msg = _clip_text(action, text, put, post)
+    say(msg)
+    return msg
+
+
+def _clip_text(action: str, text: str, put, post) -> str:
+    from . import winui
+    try:
+        st, r = post(f"/api/text/{action}", {"text": text})
+    except RuntimeError:
+        return "AI 脫敏助手的後台服務沒能啟動，請稍後再試"
+    except Exception:  # noqa: BLE001 — 超時、連接斷開
+        return "後台很忙，沒有完成，請稍後再按一次"
+    if st == 409:
+        return "後台正在處理文件，等處理完再按一次"
+    if st == 413:
+        return "文字太長了，請分成幾段再按"
+    if st == 423:
+        _open_ui("unlock")
+        return "對照表設了啟動密碼：先在彈出的頁面輸入密碼，再按一次快捷鍵"
+    if st != 200 or not r:
+        return "沒有完成，請稍後再試"
+    if action == "mask":
+        reps = r.get("replacements") or []
+        n = sum(int(x.get("count") or 1) for x in reps)
+        if not n:
+            return "沒有找到要換的內容，剪貼板沒改"
+        unsure = sum(int(x.get("count") or 1) for x in reps if not x.get("sure", True))
+        tail = f"，其中 {unsure} 處拿不準" if unsure else ""
+        done = f"已脫敏，換了 {n} 處{tail}，可以粘貼了"
+    else:
+        n, unknown = int(r.get("count") or 0), r.get("unknown") or []
+        if not n and not unknown:
+            return "沒有找到代號，剪貼板沒改"
+        tail = f"，有 {len(unknown)} 個代號認不出" if unknown else ""
+        done = f"已還原 {n} 處{tail}，可以粘貼了" if n else f"沒有還原{tail}，剪貼板沒改"
+        if not n:
+            return done
+    try:
+        put(r["text"])
+    except winui.ClipboardBusy:
+        return "剪貼板被別的程序佔著，請再按一次"
+    return done
 
 
 def _fix_stdout() -> None:
@@ -146,12 +224,12 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
     if cmd == "ui":
-        try:
-            info = ensure_server()
-        except Exception:  # noqa: BLE001
-            _message("AI 脫敏助手的後台服務沒能啟動，請稍後再試。")
-            return 1
-        os.startfile(f"http://127.0.0.1:{info['port']}/?t={info['token']}#/home")  # noqa: S606
+        return 0 if _open_ui("home") else 1
+    if cmd == "clip":
+        if rest[:1] not in (["mask"], ["restore"]):
+            print(__doc__)
+            return 2
+        clip(rest[0])
         return 0
     print(__doc__)
     return 2
